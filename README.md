@@ -1,6 +1,10 @@
 # Stool Tavern
 
+![Stool Tavern](brand/social.png)
+
 A reservation board with a no-show deposit, for Gno.land.
+
+**Quick jump:** [Live Board](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3) | [Judge Sandbox (:t/2)](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:t/2) | [Settled Round 82033](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:round/1/82033) | [Demo & Video](https://blog.wray7.top/stool-gno/) | [Release v0.3.0](https://github.com/wray-lee/stool-gno/releases/tag/v0.3.0)
 
 A host opens a *table*: a number of seats, a deposit per seat, and a round
 length in blocks. A guest books a seat in the next round and pays the deposit.
@@ -11,14 +15,25 @@ checks in, the host takes the pot.
 The point is the money model: **every (table, round) keeps its coins at its own
 derived address**. The address is a pure function of the table id and the round:
 
-```
-chain.DerivePkgSubAddr(realmPath, "round/<table>/<round>")
-```
+`chain.DerivePkgSubAddr(realmPath, "round/<table>/<round>")`
 
 The realm path comes from [r/stool3/gnomod.toml](r/stool3/gnomod.toml). Use
 `stoolctl escrow -id <table> -round <round>` to see the address, then
 `gnokey query bank/balances/<address> -remote "$RPC"` to read its balance
 directly from the bank. Every round has independent escrow.
+
+## Visual walkthrough
+
+The loop below shows book -> check-in -> settle -> zero escrow. Each screenshot is from the live realm or the `stoolctl` client.
+
+![Stool Tavern flow](https://blog.wray7.top/stool-gno/media/stool-flow.gif)
+
+| View | Image |
+|---|---|
+| Live Board | ![Live Board](https://blog.wray7.top/stool-gno/media/01-live-board.png) |
+| Seat map and derived escrow | ![Seat map and escrow](https://blog.wray7.top/stool-gno/media/02-seat-map-escrow.png) |
+| Settled Round 82033 | ![Settled Round 82033](https://blog.wray7.top/stool-gno/media/03-settled-round.png) |
+| `stoolctl` live countdown and escrow audit | ![stoolctl live](https://blog.wray7.top/stool-gno/media/04-stoolctl-live.png) |
 
 ## How it works
 
@@ -110,13 +125,19 @@ status is `live`; Onyx package review enabled it after a short pending period.
 The native Reserve command was checked with the pinned gnokey using
 `-broadcast=false`.
 
-- **Board:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3
-- **Demo table:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:t/1
-- **Settled round 82033:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:round/1/82033
-- **Receipts:** [host, won 4 GNOT](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:b/1), [guest, forfeited](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:b/2)
+- **Live Onyx Board:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3
+- **Table #1 (canonical settled demo):** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:t/1
+- **Table #2 (Judge Sandbox — Free, 0 GNOT, 6 seats, 100-block window):** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:t/2
+- **Table #3 (Bar Counter — 1 GNOT, 4 seats, 60-block window):** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:t/3
+- **Settled Round 82033:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:round/1/82033
+- **Receipts:** [Booking #1 (host, won 4 GNOT)](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:b/1), [Booking #2 (guest, forfeited)](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:b/2)
+- **Demo page:** https://blog.wray7.top/stool-gno/
+- **Demo video:** https://blog.wray7.top/stool-gno/ (direct MP4: [stool-demo-v2.mp4](https://blog.wray7.top/stool-gno/stool-demo-v2.mp4); the published MP4 shows the identical stool2 flow; a narrated v3 cut will be linked via YouTube once uploaded)
+- **Latest release (v0.3.0):** https://github.com/wray-lee/stool-gno/releases/tag/v0.3.0
 
-Demo video (the v0.2.0 stool2 film remains valid for the flow):
-https://github.com/wray-lee/stool-gno/releases/tag/v0.2.0
+Table #4 (Early Bird Tasting, 2 seats, 0 GNOT, 20-block window) was opened
+and closed on the same board. The live board was seeded on 2026-12-06 with
+zero redeploy; its verified transaction hashes are in the table below.
 
 The original v0.1.0 realm remains live at https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool (v1), and v0.2.0 remains at https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2 (v2). Both are immutable and still readable.
 
@@ -199,6 +220,10 @@ recomputed as SHA-256 of the decoded transaction bytes in `/block?height=...`.
 | CheckIn (host, booking 1) | `hLuyPILv41Hy1W2QAeCcLYcdhxiDHq6n+CGDJ/XrRbg=` | 1,640,635 |
 | Fund guest gas | `rOZlYPoyVg/I0nBntgWHf81hW/RcDXTGZIkoCOCyaaU=` | 1,640,666 |
 | CloseRound (table 1, round 82033) | `15FpUwixHPOzcFbaSsjoXJmw5Jt+9huiZNoAPuyYOsk=` | 1,640,671 |
+| OpenTable #2 (Judge Sandbox (Free)) | `SZNF2mAqzhGRm9Bxd2AXt44trYCp9/0Ua1eReEbuFF4=` | 1,649,911 |
+| OpenTable #3 (Bar Counter) | `C0gQgjdYHr9thBKbibLLYqLkAloLppJpTIabezkKuVE=` | 1,649,913 |
+| OpenTable #4 (Early Bird Tasting) | `Vro3fRwW3cfKwpzD2jhFVW4rCHQEda+GdB3CQJGKq/A=` | 1,649,915 |
+| CloseTable #4 (Early Bird Tasting) | `KuJTVT/oCiLK+xYZDjztJvAcCbM/778owspqn4Lsgm0=` | 1,649,917 |
 
 The derived escrow address for round 82033 was
 `g1nn56e9h7qgpstdmtdz8jgxa7g5wa585j5qkeef`. At height 1,640,669 it held
@@ -214,6 +239,21 @@ gnokey query vm/qpkgmeta_json -data "$REALM" -remote "$RPC"
 ```
 
 ## Tests and limits
+
+**Test coverage (verified 2026-12-06):** `25` Gno realm tests passing
+(`(cd r/stool3 && gno test -v .)`, with `gno lint .` clean) plus `9`
+top-level Go CLI tests (`+ 9` subtests) passing (`go test -count=1 -v
+./...`, with `go vet ./...` clean). Total: `25 + 9 = 34` tests passing.
+The offline `gnokey` v1.8.1 native-command regression
+(`./scripts/test-native-command.sh`) and the local dev-chain replay
+(`./scripts/demo.sh`) both pass end to end.
+
+**Known limits:** Native Gnoweb pages show state at render time and need
+a refresh. The `./bin/stoolctl live` view provides an auto-updating
+countdown and escrow audit. The `:book/` Gnoweb action form prints a
+verified `gnokey` command instead of sending coins, because Gnoweb
+action forms do not support `-send coins` yet. `stoolctl book` sends
+the exact deposit directly.
 
 Realm tests cover the first and last check-in blocks, an expired booking,
 duplicate bookings, next-round isolation, escrow balances and payouts,

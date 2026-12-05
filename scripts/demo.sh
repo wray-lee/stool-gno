@@ -8,8 +8,8 @@ STOOLCTL="${STOOLCTL:-$ROOT/bin/stoolctl}"
 : "${GNOROOT:?set GNOROOT to the full Gno checkout as described in README.md}"
 [[ -d "$GNOROOT/gnovm/stdlibs" && -d "$GNOROOT/examples" ]] || { echo "GNOROOT must contain gnovm/stdlibs and examples" >&2; exit 1; }
 for bin in "$GNODEV" "$GNOKEY" "$STOOLCTL"; do command -v "$bin" >/dev/null || { echo "missing $bin (see README.md)" >&2; exit 1; }; done
-REALM=$(sed -n 's/^module = "\([^"]*\)"$/\1/p' "$ROOT/r/stool/gnomod.toml")
-: "${REALM:?missing module in r/stool/gnomod.toml}"
+REALM=$(sed -n 's/^module = "\([^"]*\)"$/\1/p' "$ROOT/r/stool3/gnomod.toml")
+: "${REALM:?missing module in r/stool3/gnomod.toml}"
 RPC=http://127.0.0.1:26657
 WINDOW=12
 WORK=$(mktemp -d)
@@ -34,6 +34,8 @@ NODE=$!
 for ((i=0; i<90; i++)); do grep -q 'node is ready' "$WORK/node.log" && break; kill -0 "$NODE" 2>/dev/null || break; sleep 1; done
 grep -q 'node is ready' "$WORK/node.log" || { echo 'gnodev failed to start; check GNOROOT and local ports 8888/26657' >&2; exit 1; }
 S=("$STOOLCTL" -remote "$RPC" -gnokey "$WORK/gnokey")
+swrite() { printf '\n' | "${S[@]}" "$1" -password-stdin "${@:2}"; }
+stool() { case $1 in open|book|checkin|close) swrite "$@";; *) "${S[@]}" "$@";; esac; }
 integer() {
   local data
   data=$("$GNOKEY" query vm/qeval -data "$REALM.$1" -remote "$RPC")
@@ -52,15 +54,15 @@ advance_to_round() {
 }
 GUEST=$("$GNOKEY" list | awk '$2=="guest" {print $6}')
 [[ $GUEST =~ ^g1[a-z0-9]{38}$ ]] || { echo 'cannot read demo guest address' >&2; exit 1; }
-"${S[@]}" open -key host -name 'Back room' -seats 3 -deposit 2000000 -window "$WINDOW"
-"${S[@]}" book -key guest -id 1
-"${S[@]}" book -key late -id 1
+stool open -key host -name 'Back room' -seats 3 -deposit 2000000 -window "$WINDOW"
+stool book -key guest -id 1
+stool book -key late -id 1
 round=$(integer 'BookingRound(1)')
 [[ $(integer 'BookingRound(2)') == "$round" ]] || { echo 'the two bookings landed in different rounds' >&2; exit 1; }
 expect_rejection() {
   local message=$1 out
   shift
-  if out=$("${S[@]}" "$@" 2>&1) || [[ $out != *"$message"* ]]; then
+  if out=$(stool "$@" 2>&1) || [[ $out != *"$message"* ]]; then
     printf 'Expected "%s", got %s\n' "$message" "$out" >&2
     return 1
   fi
@@ -69,21 +71,21 @@ expect_rejection 'already booked this round' book -key guest -id 1
 expect_rejection 'has not started' checkin -key guest -id 1
 check_balance() {
   local out
-  out=$("${S[@]}" escrow -id 1 -round "$round")
+  out=$(stool escrow -id 1 -round "$round")
   printf '%s\n' "$out"
   grep -Fxq "balance $1 ugnot" <<< "$out"
 }
 check_balance 4,000,000
 advance_to_round "$round"
-"${S[@]}" checkin -key guest -id 1
+stool checkin -key guest -id 1
 advance_to_round "$((round+1))"
 expect_rejection "check-in window is closed" checkin -key late -id 2
 expect_rejection "escrow needs" escrow -id 0 -round "$round"
 expect_rejection "positive" table -id -1
 expect_rejection "unexpected argument" board trailing
-"${S[@]}" close -key late -id 1 -round "$round"
+stool close -key late -id 1 -round "$round"
 check_balance 0
-winner=$("${S[@]}" receipt -id 1)
-no_show=$("${S[@]}" receipt -id 2)
+winner=$(stool receipt -id 1)
+no_show=$(stool receipt -id 2)
 [[ $winner == *'won 4 GNOT'* && $no_show == *'forfeited'* ]]
 printf '%s\n\n%s\n' "$winner" "$no_show"
