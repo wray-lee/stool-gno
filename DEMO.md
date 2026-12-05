@@ -10,7 +10,7 @@ creates them in `.demo-gnokey/`). Nobody has opened a table yet.
 
 ---
 
-**0:00 - what it is.** Open `http://127.0.0.1:8888/r/stool`. "Stool is a
+**0:00 - what it is.** Open `http://127.0.0.1:8888/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool`. "Stool is a
 reservation board with a no-show deposit. A host opens a table, guests book a
 seat and put money down, and the deposit comes back if they show up. The part
 that makes it different is where the money sits: every round keeps its coins at
@@ -27,7 +27,7 @@ Refresh the board. Point at the row: seats left, deposit, the round that is
 taking bookings and the block it ends at, and the escrow address with its
 balance.
 
-**0:40 - book two seats.** Open `/r/stool:t/1`. Show the form and the
+**0:40 - book two seats.** Open `/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool:t/1`. Show the form and the
 gnokey equivalent. Then:
 
     stoolctl book -key guest -id 1
@@ -39,7 +39,7 @@ gnokey equivalent. Then:
     stoolctl escrow -id 1 -round 2
 
 "Round 2, address `g1...`, 4 GNOT. That address is
-`chain.DerivePkgSubAddr("stool", "round/1/2")`; anyone can compute it.
+`chain.DerivePkgSubAddr(pkgPath, "round/1/2")`; anyone can compute it.
 Nothing in the realm stores a balance."
 
 **1:05 - check in.** Open booking 1's receipt, show the check-in form, then:
@@ -55,7 +55,7 @@ moves on its own). Then:
 
 "Anyone can close a finished round. The guest who came gets their 2 GNOT back
 plus the no-show's 2 GNOT. The no-show gets nothing. The host got nothing,
-because this is not a fee."
+because the pot goes to guests who showed up, not to the host."
 
     stoolctl escrow -id 1 -round 2
     stoolctl receipt -id 1
@@ -81,11 +81,11 @@ seat, do not check in, close it:
   banker from the sub-token, so it can only spend that round's balance.
 - `RoundAddress`: the derivation the whole design hangs on.
 
-"Eleven unit tests cover the branches, including the exact-deposit rejection
-and the split. `gno test`."
+"Unit tests cover the branches, including the exact-deposit rejection, the
+round boundary, duplicate bookings and the split. `gno test`."
 
-**2:30 - end.** "Live on the testnet at `<deployment link>`. Source and
-the CLI are in the repo."
+**2:30 - end.** "The committed path is `gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool`, the owner's address namespace
+on onyx-1. Source and the CLI are in the repo."
 
 ---
 

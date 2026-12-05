@@ -28,7 +28,7 @@ import (
 	"strings"
 )
 
-const realmPath = "gno.land/r/stool"
+const realmPath = "gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool"
 
 func main() {
 	// Accept "stoolctl <flags> <command>" and "stoolctl <command> <flags>".
@@ -103,7 +103,7 @@ Writes (sign with a gnokey key):
   checkin  -remote <rpc> -key <key> -id <booking>
   close    -remote <rpc> -key <key> -id <table> -round <round>
 
-Flags: -chainid (default dev), -gnokey (default gnokey), -realm (default gno.land/r/stool).`)
+Flags: -chainid (default dev), -gnokey (default gnokey), -realm (default gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool).`)
 }
 
 // ---------------------------------------------------------------------------
@@ -163,7 +163,11 @@ func escrow(args []string) error {
 	}
 	fmt.Printf("round   %d of table %d\n", *round, r.id)
 	fmt.Printf("address %s\n", addr)
-	fmt.Printf("balance %s ugnot\n", formatUgnot(uintFromTyped(bal)))
+	amount, err := typedInt64(bal)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("balance %s ugnot\n", formatUgnot(amount))
 	sub := "round/" + strconv.Itoa(r.id) + "/" + strconv.FormatInt(*round, 10)
 	fmt.Printf("derive  chain.DerivePkgSubAddr(%s, %s) is the address above\n", quote(strings.TrimPrefix(r.realm, "gno.land/r/")), quote(sub))
 	return nil
@@ -219,13 +223,13 @@ func book(args []string) error {
 	fs, t := newTxFlags("book")
 	id := fs.Int("id", 0, "table id")
 	fs.Parse(args)
-	v, err := eval(t.gnokey, t.remote, t.realm, "GetTable("+strconv.Itoa(*id)+")")
+	v, err := eval(t.gnokey, t.remote, t.realm, "TableDeposit("+strconv.Itoa(*id)+")")
 	if err != nil {
 		return err
 	}
-	dep, err := depositFromTable(v)
-	if err != nil {
-		return err
+	dep, err := typedInt64(v)
+	if err != nil || dep < 0 {
+		return fmt.Errorf("invalid deposit %q: %v", v, err)
 	}
 	return tx(t, "Book", strconv.Itoa(*id), "send", strconv.FormatInt(dep, 10))
 }
@@ -278,19 +282,6 @@ func tx(t *txFlags, fn string, args ...string) error {
 	return nil
 }
 
-var reInt64 = regexp.MustCompile(`\(([0-9]+) int64\)`)
-
-// depositFromTable pulls the ugnot deposit from the struct gnokey prints for
-// GetTable. The deposit is the only int64 field, so its typed value is
-// unambiguous.
-func depositFromTable(v string) (int64, error) {
-	m := reInt64.FindStringSubmatch(v)
-	if m == nil {
-		return 0, fmt.Errorf("cannot find the deposit in %q", v)
-	}
-	return strconv.ParseInt(m[1], 10, 64)
-}
-
 func run(bin string, args ...string) (string, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Stdin = strings.NewReader("\n") // empty passphrase for -insecure-password-stdin
@@ -301,14 +292,15 @@ func run(bin string, args ...string) (string, error) {
 	return string(out), nil
 }
 
-// uintFromTyped reads the number out of gnokey's "(4000000 int64)".
-func uintFromTyped(s string) int64 {
-	s = strings.TrimSpace(strings.TrimPrefix(strings.TrimSuffix(s, ")"), "("))
-	if i := strings.IndexByte(s, ' '); i > 0 {
-		s = s[:i]
+// typedInt64 parses gnokey's "(4000000 int64)" strictly: a malformed answer
+// must never turn a deposit or a balance into 0.
+func typedInt64(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	i := strings.IndexByte(s, ' ')
+	if !strings.HasPrefix(s, "(") || !strings.HasSuffix(s, " int64)") || i < 1 {
+		return 0, fmt.Errorf("expected an int64 value")
 	}
-	n, _ := strconv.ParseInt(s, 10, 64)
-	return n
+	return strconv.ParseInt(s[1:i], 10, 64)
 }
 
 // formatUgnot prints a raw ugnot amount with thousands separators.

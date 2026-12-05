@@ -12,7 +12,7 @@ The point is the money model: **every (table, round) keeps its coins at its own
 derived address**. The address is a pure function of the table id and the round:
 
 ```
-chain.DerivePkgSubAddr("gno.land/r/stool", "round/<table>/<round>")
+chain.DerivePkgSubAddr("gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool", "round/<table>/<round>")
 ```
 
 Anyone can compute it off-chain, read its balance with a plain bank query, and
@@ -27,9 +27,9 @@ without trusting this realm's own getters. That is the part of Gno's
 - **For hosts:** a headcount you can rely on. A seat that is booked costs the
   guest real money if they vanish, and the penalty goes to the people who did
   show up, not to the host.
-- **For guests:** the deposit is not a fee and the host cannot take it. On a
-  no-show the other guests are paid directly; on a check-in the deposit comes
-  back. The host only receives money when nobody came at all.
+- **For guests:** the deposit is a refundable deposit, not a booking fee. On a
+  no-show the other guests receive the pot; on a check-in the deposit comes
+  back. The host receives the pot only when nobody checked in at all.
 - **For anyone:** the escrow is auditable per round at a derived address, and
   settlement is permissionless: anyone can close a finished round.
 
@@ -43,10 +43,10 @@ an occupancy counter and a closed flag per round. No coin balance is stored.
 | `OpenTable(name, seats, deposit, window)` | anyone | becomes host; seats 1..50, window 1..1000000 blocks |
 | `CloseTable(id)` | host | stops new bookings; existing ones settle |
 | `Book(id)` | anyone | books the next round; must send exactly `deposit` ugnot |
-| `CheckIn(bookingID)` | the guest | marks attendance before the round ends |
+| `CheckIn(bookingID)` | the guest | marks attendance during the check-in window |
 | `CloseRound(id, round)` | anyone | after the round: refund checked-in guests + split the pot, or pay the host if nobody came |
 | `RoundAddress(id, round)` / `EscrowBalance(id, round)` | read-only | the derived escrow address and its live balance |
-| `GetTable` / `GetBooking` / `RoundBookings` | read-only | state, for clients and `vm/qeval_json` |
+| `GetTable` / `GetBooking` / `RoundBookings` / `TableDeposit` / `BookingRound` | read-only | state, for clients and `vm/qeval_json` |
 
 Payment is guarded the canonical way: `cur.Previous().IsUserCall()` plus an
 exact `unsafe.OriginSend().amountOf("ugnot")` check. `CloseRound`
@@ -59,7 +59,7 @@ sub-realm token, so it can only ever spend that round's own balance.
 r/stool/          the realm
   stool.gno       state and writes
   render.gno      gnoweb pages: board, table, booking receipt, round
-  stool_test.gno  11 unit tests
+  stool_test.gno  unit tests
 cmd/stoolctl/     CLI client (reads + writes) built on gnokey
 scripts/demo.sh   end-to-end demo on a local gnodev node
 scripts/deploy.sh deploy recipe for a testnet (does not run here)
@@ -90,7 +90,7 @@ cd /path/to/stool
 gnodev local . --no-watch --interactive=false
 ```
 
-Then open `http://127.0.0.1:8888/r/stool` for the board, or drive it from a
+Then open `http://127.0.0.1:8888/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool` for the board, or drive it from a
 terminal. The CLI reads the deposit from chain state, so `book` takes no
 amount:
 
@@ -121,40 +121,40 @@ The whole flow, including a two-guest round and the split, runs by itself:
 `scripts/deploy.sh` builds the `addpkg` transaction; it is not run in this
 repo. Two things to know before deploying:
 
-1. **The path.** Deploy under your own namespace, e.g.
-   `gno.land/r/<your-address>/stool`. Set `PKGPATH` and the matching
-   `module` in `r/stool/gnomod.toml`.
+1. **The path.** This repo is committed with the final deployable path
+   `gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool`: the owner's own address namespace on onyx-1, which needs no
+   registration. `pkgPath` in the realm, `realmPath` in the CLI, `gnomod.toml`,
+   the demo and these docs all use it. To redeploy under another address,
+   change every one of those occurrences together.
 2. **Parking.** Onyx and mainnet run the *inert* submission policy: the deploy
    parks the package and an approver enables it a few blocks later. A successful
    transaction is not a live realm yet; check `vm/qpkgmeta_json` for
    `status: live` before sharing the link.
 
 ```sh
-KEY=<funded gnokey key> PKGPATH=gno.land/r/<you>/stool ./scripts/deploy.sh
+KEY=<funded gnokey key> ./scripts/deploy.sh
 ```
 
 ## Tests
 
 `gno test` covers: opening tables, exact-deposit rejection, seat limits,
-check-in before and after the deadline, the split when some guests no-show, the
-host payout when nobody shows, early close rejection, free tables, render
-routes, and host-only close. The escrow address is checked against
-`chain.DerivePkgSubAddr` directly, so a change in either derivation breaks
-the test.
+check-in before and after the deadline, the last-block booking boundary, two
+rounds open at once, duplicate bookings, escrow accounting, the split when some
+guests no-show, the host payout when nobody shows, early close rejection, free
+tables, render routes, and host-only close. The escrow address is checked
+against `chain.DerivePkgSubAddr` directly.
 
 What tests do **not** cover: real fee accounting (`gno test` has no gas and
-no real bank), a round close that runs out of gas mid-way (the whole transaction
-reverts, which is the intended behaviour), and concurrent rounds of the same
-table, which are independent by construction but not exercised.
+no real bank), or a round close that runs out of gas mid-way (the whole
+transaction reverts, which is the intended behaviour).
 
 ## Limitations
 
-- Round length is set in blocks, not wall-clock time. At about 3.3 s per block a
-  5-block round is roughly 17 seconds; that is convenient for demos and short
-  for anything else. Hosts pick their own window.
+- Round length is set in blocks, not wall-clock time. A round booked during
+  [r*w, (r+1)*w) closes at (r+1)*w, so every booking has at least w blocks to
+  check in. At about 3.3 s per block a 5-block window is roughly 17 seconds.
 - There is no cancellation: a guest who books cannot withdraw; they can only
-  check in. A cancel would need its own penalty rule, which this version leaves
-  out rather than get wrong.
+  check in. One booking per guest per round is enforced.
 - A table or round that nobody closes stays open and keeps its escrow at the
   derived address forever. Settlement is permissionless, so anyone can fix it,
   but nothing does it automatically.

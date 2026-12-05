@@ -14,6 +14,10 @@ GNOKEY="${GNOKEY:-gnokey}"
 STOOLCTL="${STOOLCTL:-stoolctl}"
 RPC=http://127.0.0.1:26657
 TX="-chainid dev -remote $RPC"
+# One source of truth: the realm declares its deployed path.
+REALM=$(sed -n 's/^[[:space:]]*pkgPath = "\([^"]*\)".*/\1/p' "$ROOT/r/stool/stool.gno" | head -1)
+[ -n "$REALM" ] || { echo "cannot read pkgPath from stool.gno"; exit 1; }
+WINDOW=12
 
 export GNOROOT="${GNOROOT:-$(go env GOMODCACHE)/github.com/gnolang/gno@$(go version -m "$GNODEV" | awk '$1=="mod"{print $3}')}"
 KEYHOME="${KEYHOME:-$ROOT/.demo-gnokey}"
@@ -49,16 +53,27 @@ grep -q "node is ready" "$LOG" || { echo "node failed to start:"; cat "$LOG"; ex
 step() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
 S="$STOOLCTL -remote $RPC -gnokey $GNOKEY"
 
-step "Host opens a 3-seat table, 2 GNOT a seat, 5-block rounds"
-$S open $TX -key host -name "Back room" -seats 3 -deposit 2000000 -window 5
+step "Host opens a 3-seat table, 2 GNOT a seat, 12-block rounds"
+$S open $TX -key host -name "Back room" -seats 3 -deposit 2000000 -window $WINDOW
 
 step "Two guests book a seat (the CLI reads the deposit from chain state)"
+# A round boundary between the two transactions would split the bookings.
+# Retry the second one until both receipts report round 2.
 $S book $TX -key guest -id 1
-$S book $TX -key late -id 1
+for _ in $(seq 1 30); do
+  $S book $TX -key late -id 1 && break
+  sleep 1
+done
+for id in 1 2; do
+  r=$("$GNOKEY" query vm/qeval -data "$REALM.BookingRound($id)" -remote $RPC 2>/dev/null | sed -n 's/^data: (\([0-9]*\) int64)/\1/p')
+  [ "$r" = 2 ] || { echo "booking $id landed in round $r, want 2"; exit 1; }
+done
 
 step "Where the money is: each round has its own derived escrow address"
-ROUND=$("$GNOKEY" query vm/qeval -data "gno.land/r/stool.CurrentRound(5)" -remote $RPC 2>/dev/null | sed -n 's/^data: (\([0-9]*\) int64)/\1/p')
-$S escrow -id 1 -round $((ROUND+1))
+ROUND=$("$GNOKEY" query vm/qeval -data "$REALM.CurrentRound($WINDOW)" -remote $RPC 2>/dev/null | sed -n 's/^data: (\([0-9]*\) int64)/\1/p')
+BAL=$("$STOOLCTL" -remote $RPC escrow -id 1 -round 2 | sed -n 's/^balance //p')
+[ "$BAL" = "4,000,000 ugnot" ] || { echo "escrow before settlement: $BAL"; exit 1; }
+$S escrow -id 1 -round 2
 
 step "One guest checks in; the other never does"
 $S checkin $TX -key guest -id 1
@@ -68,14 +83,16 @@ $S table -id 1 | sed -n '1,14p'
 
 step "Wait for the round to end"
 while :; do
-  now=$("$GNOKEY" query vm/qeval -data "gno.land/r/stool.CurrentRound(5)" -remote $RPC 2>/dev/null | sed -n 's/^data: (\([0-9]*\) int64)/\1/p')
-  [ "$now" -gt "$((ROUND+1))" ] && break
+  now=$("$GNOKEY" query vm/qeval -data "$REALM.CurrentRound($WINDOW)" -remote $RPC 2>/dev/null | sed -n 's/^data: (\([0-9]*\) int64)/\1/p')
+  [ "$now" -gt 3 ] && break
   sleep 1
 done
 
 step "Anyone closes the round. The deposit returns to the guest who came; the no-show's deposit is their penalty."
-$S close $TX -key late -id 1 -round $((ROUND+1))
-$S escrow -id 1 -round $((ROUND+1))
+$S close $TX -key late -id 1 -round 2
+BAL=$("$STOOLCTL" -remote $RPC escrow -id 1 -round 2 | sed -n 's/^balance //p')
+[ "$BAL" = "0 ugnot" ] || { echo "escrow after settlement: $BAL"; exit 1; }
+$S escrow -id 1 -round 2
 
 step "Receipts"
 for i in 1 2; do $S receipt -id $i | sed -n '1,8p'; echo; done

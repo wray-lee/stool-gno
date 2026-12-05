@@ -8,7 +8,7 @@ import (
 )
 
 // webPath is the gnoweb path of this realm, the part after /r/.
-const webPath = "stool"
+var webPath = strings.TrimPrefix(pkgPath, "gno.land/r/")
 
 // Render shows the board. "/t/<id>" is one table, "/b/<id>" one booking,
 // "/round/<table>/<round>" one round's escrow; anything else is the board.
@@ -84,7 +84,7 @@ func renderTable(raw string) string {
 	b.WriteString("| | |\n|---|---|\n")
 	b.WriteString("| Host | " + shortAddr(t.Host) + " |\n")
 	b.WriteString("| Status | " + map[bool]string{true: "open", false: "closed"}[t.Open] + " |\n")
-	b.WriteString("| Taking bookings for round | " + strconv.FormatInt(round, 10) + ", ends at block " + strconv.FormatInt(RoundDeadline(round, t.Window), 10) + " |\n")
+	b.WriteString("| Taking bookings for round | " + strconv.FormatInt(round, 10) + ", check-in closes at block " + strconv.FormatInt(RoundDeadline(round, t.Window), 10) + " |\n")
 	b.WriteString("| Round running now | " + strconv.FormatInt(round-1, 10) + " |\n")
 	b.WriteString("| Seats left | " + strconv.Itoa(left) + " of " + strconv.Itoa(t.Seats) + " |\n")
 	b.WriteString("| Deposit | " + gnot(t.Deposit) + " per seat |\n")

@@ -3,6 +3,7 @@ package stool
 import (
 	"chain"
 	"chain/banker"
+	"chain/runtime"
 	"strconv"
 	"testing"
 
@@ -22,6 +23,7 @@ func reset() {
 	roundIdx = avl.Tree{}
 	occupancy = avl.Tree{}
 	closed = avl.Tree{}
+	bookedBy = avl.Tree{}
 	nextTable = 0
 	nextBook = 0
 }
@@ -41,6 +43,12 @@ func bookAs(cur realm, who address, id int, send int64) int {
 	testing.SetRealm(testing.NewUserRealm(who))
 	testing.SetOriginSend(chain.Coins{chain.NewCoin("ugnot", send)})
 	return Book(cross(cur), id)
+}
+
+func skipToDeadline(round, window int64) {
+	for runtime.ChainHeight() < RoundDeadline(round, window) {
+		testing.SkipHeights(1)
+	}
 }
 
 func roundOf(t *testing.T, bookingID int) int64 {
@@ -128,7 +136,7 @@ func TestCheckInAfterDeadline(cur realm, t *testing.T) {
 	fundRealm(1000)
 	b := bookAs(cur, bob, id, 100)
 	round := roundOf(t, b)
-	testing.SkipHeights(2)
+	skipToDeadline(round, 1)
 	testing.SetRealm(testing.NewUserRealm(bob))
 	uassert.AbortsContains(t, cur, "check-in window is closed", func() { CheckIn(cross(cur), b) })
 	// Sanity: the booking is for the round that just ended.
@@ -148,7 +156,7 @@ func TestCloseRoundSplitsPot(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(carol))
 	CheckIn(cross(cur), b2)
 	round := roundOf(t, b1)
-	testing.SkipHeights(2)
+	skipToDeadline(round, 1)
 	before := balanceOf(bob)
 	CloseRound(cross(cur), id, round)
 	// Pot 100 split two ways: 50 each, plus the 100 deposit back.
@@ -166,7 +174,7 @@ func TestCloseRoundNoShowsGoToHost(cur realm, t *testing.T) {
 	fundRealm(1000)
 	b := bookAs(cur, bob, id, 100)
 	round := roundOf(t, b)
-	testing.SkipHeights(2)
+	skipToDeadline(round, 1)
 	before := balanceOf(alice)
 	CloseRound(cross(cur), id, round)
 	if got := balanceOf(alice) - before; got != 100 {
@@ -185,7 +193,7 @@ func TestFreeTable(cur realm, t *testing.T) {
 	id := openTable(cur, 2, 0, 1)
 	b := bookAs(cur, bob, id, 0)
 	round := roundOf(t, b)
-	testing.SkipHeights(2)
+	skipToDeadline(round, 1)
 	CloseRound(cross(cur), id, round)
 	if bk, _ := GetBooking(b); !bk.Settled {
 		t.Fatalf("free booking should settle")
@@ -227,4 +235,54 @@ func TestGuards(cur realm, t *testing.T) {
 	CloseTable(cross(cur), id)
 	uassert.AbortsContains(t, cur, "table is closed", func() { Book(cross(cur), id) })
 	uassert.PanicsContains(t, cur, "no such table", func() { mustTable(99) })
+}
+
+func expectedEscrow(tableID int, round int64) int64 {
+	var want int64
+	for _, id := range RoundBookings(tableID, round) {
+		bk, _ := GetBooking(id)
+		want += bk.Deposit
+	}
+	return want
+}
+
+func TestRoundBoundaryCheckInWindow(cur realm, t *testing.T) {
+	id := openTable(cur, 2, 100, 10)
+	fundRealm(1000)
+	testing.SkipHeights(9)
+	h := runtime.ChainHeight()
+	b := bookAs(cur, bob, id, 100)
+	late := bookAs(cur, carol, id, 100)
+	round := roundOf(t, b)
+	if deadline := RoundDeadline(round, 10); deadline-h < 10 {
+		t.Fatalf("booking at height %d has only %d blocks to check in", h, deadline-h)
+	}
+	testing.SetRealm(testing.NewUserRealm(bob))
+	CheckIn(cross(cur), b)
+	skipToDeadline(round, 10)
+	testing.SetRealm(testing.NewUserRealm(carol))
+	uassert.AbortsContains(t, cur, "check-in window is closed", func() { CheckIn(cross(cur), late) })
+}
+
+func TestTwoRoundsOpenAtOnce(cur realm, t *testing.T) {
+	id := openTable(cur, 3, 100, 10)
+	fundRealm(1000)
+	b1 := bookAs(cur, bob, id, 100)
+	r1 := roundOf(t, b1)
+	testing.SetRealm(testing.NewUserRealm(bob))
+	CheckIn(cross(cur), b1)
+	testing.SkipHeights(10)
+	b2 := bookAs(cur, bob, id, 100)
+	r2 := roundOf(t, b2)
+	if r2 != r1+1 {
+		t.Fatalf("rounds = %d, %d; want consecutive", r1, r2)
+	}
+	skipToDeadline(r1, 10)
+	CloseRound(cross(cur), id, r1)
+	if bk, _ := GetBooking(b2); bk.Settled || bk.Checked {
+		t.Fatalf("settling round %d changed booking in round %d", r1, r2)
+	}
+	if got := EscrowBalance(id, r2); got != 100 {
+		t.Fatalf("round %d escrow = %d, want 100", r2, got)
+	}
 }

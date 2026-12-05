@@ -5,11 +5,11 @@
 // before the round ends and gets the deposit back. A guest who does not check
 // in forfeits it, and the forfeited deposits are split among the guests of the
 // same round who did check in. The host takes the pot only if nobody checked
-// in.
+// in. A guest can book one seat per round.
 //
 // Every (table, round) keeps its coins at its own sub-realm address:
 //
-//	chain.DerivePkgSubAddr("gno.land/r/stool", "round/<table>/<round>")
+//	chain.DerivePkgSubAddr(pkgPath, "round/<table>/<round>")
 //
 // The address depends only on the table id and the round, so anyone can
 // compute it off-chain, read its balance with a plain bank query, and check
@@ -28,10 +28,12 @@ import (
 )
 
 const (
-	pkgPath = "gno.land/r/stool"
+	// pkgPath is the deployed path: the owner's own address namespace on
+	// onyx-1, which needs no registration. CLI, docs and demo use this path.
+	pkgPath = "gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool"
 
-	maxSeats  = 50
-	maxWindow = 1000000 // blocks; about 38 days at one block per 3.3s
+	maxSeats   = 50
+	maxWindow  = 1000000           // blocks; about 38 days at one block per 3.3s
 	maxDeposit = int64(1000000000) // 1000 GNOT per seat
 )
 
@@ -61,6 +63,7 @@ var (
 	roundIdx  avl.Tree // pad(tableID)/pad(round)/pad(bookingID) -> bookingID
 	occupancy avl.Tree // pad(tableID)/pad(round) -> int
 	closed    avl.Tree // pad(tableID)/pad(round) -> bool
+	bookedBy  avl.Tree // pad(tableID)/pad(round)/address -> bookingID
 
 	nextTable int
 	nextBook  int
@@ -97,9 +100,11 @@ func CurrentRound(window int64) int64 {
 	return runtime.ChainHeight()/window + 1
 }
 
-// RoundDeadline is the last height at which a guest can check in for round.
+// RoundDeadline is the first height after the check-in window of a round.
+// A booking made anywhere in round r has at least one full window to check in:
+// round r is booked during [r*w, (r+1)*w) and closes at (r+1)*w.
 func RoundDeadline(round int64, window int64) int64 {
-	return round * window
+	return (round + 1) * window
 }
 
 // ---------------------------------------------------------------------------
@@ -174,9 +179,13 @@ func Book(cur realm, tableID int) int {
 	if unsafe.OriginSend().AmountOf("ugnot") != t.Deposit {
 		panic("send exactly " + strconv.FormatInt(t.Deposit, 10) + "ugnot")
 	}
-	// Book the next round, not the running one: a booking made in the last
-	// block of a round would otherwise leave no time to check in.
+	// Book the next round. RoundDeadline gives every booking a full window.
 	round := CurrentRound(t.Window) + 1
+	guest := cur.Previous().Address()
+	guestKey := roundPrefix(tableID, round) + guest.String()
+	if bookedBy.Get(guestKey) != nil {
+		panic("already booked this round")
+	}
 	key := roundKey(tableID, round)
 	seat, _ := occupancy.Get(key).(int)
 	if seat >= t.Seats {
@@ -187,11 +196,12 @@ func Book(cur realm, tableID int) int {
 	nextBook++
 	books.Set(pad(nextBook), &Booking{
 		Table:   tableID,
-		Guest:   cur.Previous().Address(),
+		Guest:   guest,
 		Deposit: t.Deposit,
 		Round:   round,
 	})
 	roundIdx.Set(roundPrefix(tableID, round)+pad(nextBook), nextBook)
+	bookedBy.Set(guestKey, nextBook)
 
 	if t.Deposit > 0 {
 		// Park the deposit at the round's own address so the round's
@@ -281,7 +291,9 @@ func CloseRound(cur realm, tableID int, round int64) {
 		}
 	}
 	roundIdx.Iterate(prefix, prefix+"~", func(_ string, value any) bool {
-		mustBooking(value.(int)).Settled = true
+		b := mustBooking(value.(int))
+		b.Settled = true
+		bookedBy.Remove(roundPrefix(tableID, round) + b.Guest.String())
 		return false
 	})
 	occupancy.Remove(ck)
@@ -332,6 +344,12 @@ func GetTable(id int) (Table, bool) {
 	}
 	return *v.(*Table), true
 }
+
+// BookingRound is the round a booking belongs to, for clients and demos.
+func BookingRound(id int) int64 { return mustBooking(id).Round }
+
+// TableDeposit is the exact ugnot a Book call must send for this table.
+func TableDeposit(id int) int64 { return mustTable(id).Deposit }
 
 // GetBooking returns one booking. The bool is false for an unknown id.
 func GetBooking(id int) (Booking, bool) {

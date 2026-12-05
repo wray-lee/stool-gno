@@ -3,8 +3,8 @@
 #
 #   GENESIS_FILE=... KEY=... ./scripts/deploy.sh
 #
-# The realm path is gno.land/r/<your-namespace>/stool or, for a personal
-# namespace, gno.land/r/<your address>/stool. Onyx and mainnet run the "inert"
+# The realm uses its owner's address namespace on onyx-1, which needs no
+# registration. Onyx and mainnet run the "inert"
 # submission policy: the transaction parks the package and an approver enables
 # it a few blocks later, so a successful deploy is not a live realm yet.
 #
@@ -17,7 +17,7 @@ GNOKEY="${GNOKEY:-gnokey}"
 : "${KEY:?set KEY to a gnokey key name funded on the target chain}"
 RPC="${RPC:-https://rpc.onyx.testnets.gno.land:443}"
 CHAINID="${CHAINID:-onyx-1}"
-PKGPATH="${PKGPATH:-gno.land/r/stool}"
+PKGPATH="${PKGPATH:-gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool}"
 
 echo "deploying $ROOT/r/stool to $PKGPATH on $CHAINID via $RPC"
 echo "the package is parked first if the chain runs the inert policy; check vm/qpkgmeta_json after."
