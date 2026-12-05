@@ -205,9 +205,11 @@ response parsing and subcommand routing.
 
 The board lists the newest 50 open tables and the newest 50 closed tables
 independently, so newer closures cannot hide a table that is still open.
-A booking carries the round its client displayed and the realm rejects a
-stale round before moving the deposit. Direct links keep older tables and
-receipts accessible. Native Gnoweb pages show the height at render time.
+Both bundled clients pin the round they displayed, and `Book` aborts on a
+stale round before moving the deposit. The round argument stays optional in
+the deployed ABI so v1-style calls still work; a call that omits it books the
+current next round. Direct links keep older tables and receipts accessible.
+Native Gnoweb pages show the height at render time.
 The live clock updates automatically. Settlement needs a transaction after the
 deadline. The round page and booking receipts provide a path to it.
 
