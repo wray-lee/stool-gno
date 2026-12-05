@@ -15,7 +15,7 @@ derived address**. The address is a pure function of the table id and the round:
 chain.DerivePkgSubAddr(realmPath, "round/<table>/<round>")
 ```
 
-The realm path comes from [r/stool/gnomod.toml](r/stool/gnomod.toml). Use
+The realm path comes from [r/stool2/gnomod.toml](r/stool2/gnomod.toml). Use
 `stoolctl escrow -id <table> -round <round>` to see the address, then
 `gnokey query bank/balances/<address> -remote "$RPC"` to read its balance
 directly from the bank. Every round has independent escrow.
@@ -52,7 +52,7 @@ export PATH="$(go env GOPATH)/bin:$PATH"
 (cd "$GNOROOT" && go install ./gnovm/cmd/gno ./gno.land/cmd/gnokey)
 (cd "$GNOROOT/contribs/gnodev" && go install .)
 go build -o bin/stoolctl ./cmd/stoolctl
-(cd r/stool && gno test -v .)
+(cd r/stool2 && gno test -v .)
 go test ./...
 ./scripts/demo.sh
 ```
@@ -66,13 +66,13 @@ To browse your own local node, run this from the same directory after
 the demo exits.
 
 ```sh
-gnodev local ./r/stool --no-watch --interactive=false --empty-blocks
+gnodev local ./r/stool2 --no-watch --interactive=false --empty-blocks
 ```
 
 In a second terminal, get the board URL from the manifest.
 
 ```sh
-REALM=$(sed -n 's/^module = "\([^"]*\)"$/\1/p' r/stool/gnomod.toml)
+REALM=$(sed -n 's/^module = "\([^"]*\)"$/\1/p' r/stool2/gnomod.toml)
 printf '%s\n' "http://127.0.0.1:8888/${REALM#gno.land/}"
 ./bin/stoolctl board
 ```

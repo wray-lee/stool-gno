@@ -21,7 +21,7 @@
 // compute it off-chain, read its balance with a plain bank query, and check
 // that it covers the deposits booked for that round. Realm state stores no
 // balances.
-package stool
+package stool2
 
 import (
 	"chain"

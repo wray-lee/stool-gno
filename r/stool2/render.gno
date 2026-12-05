@@ -1,4 +1,4 @@
-package stool
+package stool2
 
 import (
 	"chain/runtime"
