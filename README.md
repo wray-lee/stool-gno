@@ -77,9 +77,17 @@ printf '%s\n' "http://127.0.0.1:8888/${REALM#gno.land/}"
 ./bin/stoolctl board
 ```
 
-The booking page gives you a transaction with the deposit filled in. With a
-funded local key, `./bin/stoolctl book -id <table> -key <key>` also looks up
-the deposit. Save the booking number to find its receipt and see when to
+The booking page gives you a transaction with the deposit filled in. Gas is
+configurable everywhere: stoolctl writes accept `-gas-fee` (default
+`1000000ugnot`) and `-gas-wanted` (default `300000000`), the booking-page
+command honors `GAS_FEE`/`GAS_WANTED`, and `deploy.sh` reads the same
+environment variables. A local 50-seat, 50-payout `CloseRound` used
+127,509,959 gas; the 30,000,000 limit was too small. The fee is a declared
+amount, not `gas-used × price`: keep the two settings consistent with the
+target chain's minimum gas price.
+
+With a funded local key, `./bin/stoolctl book -id <table> -key <key>` also
+looks up the deposit. Save the booking number to find its receipt and see when to
 check in or settle.
 
 For a live countdown, run `./bin/stoolctl live -id 1 -round 2` and open
@@ -110,8 +118,10 @@ duplicate bookings, next-round isolation, escrow balances and payouts,
 table closure and refunds, and the bounded board. CLI tests cover deposit
 response parsing and subcommand routing.
 
-The board lists the most recent 50 tables. Direct links keep older tables
-and receipts accessible. Native Gnoweb pages show the height at render time.
+The board lists the newest 50 open tables and the newest 50 closed tables
+independently, so newer closures cannot hide a table that is still open.
+Direct links keep older tables and receipts accessible. Native Gnoweb pages
+show the height at render time.
 The live clock updates automatically. Settlement needs a transaction after the
 deadline. The round page and booking receipts provide a path to it.
 

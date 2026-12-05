@@ -33,7 +33,7 @@ addkey late  "abandon abandon abandon abandon abandon abandon abandon abandon ab
 NODE=$!
 for ((i=0; i<90; i++)); do grep -q 'node is ready' "$WORK/node.log" && break; kill -0 "$NODE" 2>/dev/null || break; sleep 1; done
 grep -q 'node is ready' "$WORK/node.log" || { echo 'gnodev failed to start; check GNOROOT and local ports 8888/26657' >&2; exit 1; }
-S=("$STOOLCTL" -remote "$RPC" -gnokey "$GNOKEY")
+S=("$STOOLCTL" -remote "$RPC" -gnokey "$WORK/gnokey")
 integer() {
   local data
   data=$("$GNOKEY" query vm/qeval -data "$REALM.$1" -remote "$RPC")
@@ -46,7 +46,7 @@ advance_to_round() {
     now=$(integer "CurrentRound($WINDOW)")
     if ((now >= $1)); then return; fi
     # Only this local chain: a 1-ugnot transfer makes another block.
-    printf '\n' | "$GNOKEY" maketx send -send 1ugnot -to "$GUEST" -gas-fee 20000ugnot -gas-wanted 1000000 -broadcast -chainid dev -remote "$RPC" -insecure-password-stdin host >/dev/null 2>&1
+    printf '\n' | "$GNOKEY" maketx send -send 1ugnot -to "$GUEST" -gas-fee 1000000ugnot -gas-wanted 300000000 -broadcast -chainid dev -remote "$RPC" -insecure-password-stdin host >/dev/null 2>&1
   done
   echo "height did not reach round $1" >&2; return 1
 }
@@ -78,6 +78,9 @@ advance_to_round "$round"
 "${S[@]}" checkin -key guest -id 1
 advance_to_round "$((round+1))"
 expect_rejection "check-in window is closed" checkin -key late -id 2
+expect_rejection "escrow needs" escrow -id 0 -round "$round"
+expect_rejection "positive" table -id -1
+expect_rejection "unexpected argument" board trailing
 "${S[@]}" close -key late -id 1 -round "$round"
 check_balance 0
 winner=$("${S[@]}" receipt -id 1)

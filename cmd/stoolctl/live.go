@@ -19,7 +19,9 @@ var clockHTML string
 func live(args []string) error {
 	fs, r := newReadFlags("live")
 	round := fs.Int64("round", 0, "round number")
-	fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 	if r.id < 1 || *round < 1 {
 		return fmt.Errorf("live needs a positive -id and -round")
 	}

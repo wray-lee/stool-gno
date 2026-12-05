@@ -21,6 +21,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -61,6 +62,10 @@ func main() {
 	case "close":
 		err = closeRound(args)
 	case "help", "-h", "--help":
+		if len(args) != 0 {
+			fmt.Fprintf(os.Stderr, "error: unexpected argument %q\n", args[0])
+			os.Exit(1)
+		}
 		usage()
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", cmd)
@@ -79,6 +84,17 @@ var commands = map[string]bool{
 	"help": true, "-h": true, "--help": true,
 }
 
+// parseFlags rejects positional arguments left after flag parsing.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	return nil
+}
+
 // moveCommandFirst puts the subcommand ahead of any leading flags.
 func moveCommandFirst(args []string) []string {
 	for i := 0; i < len(args); i++ {
@@ -92,8 +108,8 @@ func moveCommandFirst(args []string) []string {
 		if !strings.HasPrefix(a, "-") {
 			break
 		}
-		if !strings.Contains(a, "=") {
-			i++ // skip the flag value, even if it looks like a command
+		if !strings.Contains(a, "=") && a != "-h" && a != "--help" {
+			i++ // skip a value flag; boolean help does not consume one
 		}
 	}
 	return args
@@ -115,7 +131,8 @@ Writes (sign with a gnokey key):
   checkin  -remote <rpc> -key <key> -id <booking>
   close    -remote <rpc> -key <key> -id <table> -round <round>
 
-Flags: -chainid (default dev), -gnokey (default gnokey), -realm (default ` + realmPath + `).`)
+Flags: -chainid (default dev), -gnokey (default gnokey), -gas-fee (default 1000000ugnot),
+       -gas-wanted (default 300000000), -realm (default ` + realmPath + `).`)
 }
 
 // ---------------------------------------------------------------------------
@@ -130,7 +147,8 @@ type readFlags struct {
 
 func newReadFlags(name string) (*flag.FlagSet, *readFlags) {
 	r := &readFlags{}
-	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
 	fs.StringVar(&r.remote, "remote", "http://127.0.0.1:26657", "node RPC")
 	fs.IntVar(&r.id, "id", 0, "table or booking id")
 	fs.StringVar(&r.realm, "realm", realmPath, "realm path")
@@ -140,7 +158,12 @@ func newReadFlags(name string) (*flag.FlagSet, *readFlags) {
 
 func readRendered(args []string, prefix string) error {
 	fs, r := newReadFlags("read")
-	fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if prefix != "" && r.id < 1 {
+		return fmt.Errorf("a positive -id is required")
+	}
 	expr := "Render(" + quote(prefix) + ")"
 	if prefix != "" {
 		expr = "Render(" + quote(prefix+strconv.Itoa(r.id)) + ")"
@@ -160,7 +183,9 @@ func readRendered(args []string, prefix string) error {
 func escrow(args []string) error {
 	fs, r := newReadFlags("escrow")
 	round := fs.Int64("round", 0, "round number")
-	fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 	if r.id <= 0 || *round <= 0 {
 		return fmt.Errorf("escrow needs -id and -round")
 	}
@@ -203,20 +228,25 @@ func eval(gnokey, remote, realm, expr string) (string, error) {
 // writes
 
 type txFlags struct {
-	remote  string
-	chainid string
-	key     string
-	gnokey  string
-	realm   string
+	remote    string
+	chainid   string
+	key       string
+	gnokey    string
+	realm     string
+	gasWanted int64
+	gasFee    string
 }
 
 func newTxFlags(name string) (*flag.FlagSet, *txFlags) {
 	t := &txFlags{}
-	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
 	fs.StringVar(&t.remote, "remote", "http://127.0.0.1:26657", "node RPC")
 	fs.StringVar(&t.chainid, "chainid", "dev", "chain id")
 	fs.StringVar(&t.key, "key", "", "gnokey key name to sign with")
 	fs.StringVar(&t.gnokey, "gnokey", "gnokey", "gnokey binary")
+	fs.Int64Var(&t.gasWanted, "gas-wanted", 300000000, "gas limit")
+	fs.StringVar(&t.gasFee, "gas-fee", "1000000ugnot", "gas fee")
 	fs.StringVar(&t.realm, "realm", realmPath, "realm path")
 	return fs, t
 }
@@ -227,14 +257,24 @@ func open(args []string) error {
 	seats := fs.Int("seats", 0, "number of seats")
 	deposit := fs.Int64("deposit", 0, "deposit per seat, in ugnot")
 	window := fs.Int64("window", 0, "round length in blocks")
-	fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *name == "" || len(*name) > 64 || *seats < 1 || *seats > 50 || *deposit < 0 || *deposit > 1_000_000_000 || *window < 1 || *window > 1_000_000 {
+		return fmt.Errorf("open needs a name (1-64 chars), seats 1-50, deposit 0-1000000000 ugnot and window 1-1000000")
+	}
 	return tx(t, "OpenTable", *name, strconv.Itoa(*seats), strconv.FormatInt(*deposit, 10), strconv.FormatInt(*window, 10))
 }
 
 func book(args []string) error {
 	fs, t := newTxFlags("book")
 	id := fs.Int("id", 0, "table id")
-	fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *id < 1 {
+		return fmt.Errorf("book needs a positive -id")
+	}
 	v, err := eval(t.gnokey, t.remote, t.realm, "TableDeposit("+strconv.Itoa(*id)+")")
 	if err != nil {
 		return err
@@ -252,7 +292,12 @@ func book(args []string) error {
 func checkin(args []string) error {
 	fs, t := newTxFlags("checkin")
 	id := fs.Int("id", 0, "booking id")
-	fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *id < 1 {
+		return fmt.Errorf("checkin needs a positive -id")
+	}
 	return tx(t, "CheckIn", strconv.Itoa(*id))
 }
 
@@ -260,14 +305,26 @@ func closeRound(args []string) error {
 	fs, t := newTxFlags("close")
 	id := fs.Int("id", 0, "table id")
 	round := fs.Int64("round", 0, "round to settle")
-	fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *id < 1 || *round < 1 {
+		return fmt.Errorf("close needs a positive -id and -round")
+	}
 	return tx(t, "CloseRound", strconv.Itoa(*id), strconv.FormatInt(*round, 10))
 }
 
-// tx calls a realm function. A trailing "send", <ugnot> pair attaches coins.
-func tx(t *txFlags, fn string, args ...string) error {
+// txCommand builds the gnokey argv without touching a key or node.
+func txCommand(t *txFlags, fn string, args ...string) ([]string, error) {
 	if t.key == "" {
-		return fmt.Errorf("%s needs -key", strings.ToLower(fn))
+		return nil, fmt.Errorf("%s needs -key", strings.ToLower(fn))
+	}
+	if t.gasWanted < 1 {
+		return nil, fmt.Errorf("-gas-wanted must be positive")
+	}
+	fee, err := parseCoin(t.gasFee)
+	if err != nil || fee <= 0 {
+		return nil, fmt.Errorf("-gas-fee must be a positive ugnot amount, e.g. 1000000ugnot")
 	}
 	send := ""
 	if n := len(args); n >= 2 && args[n-2] == "send" {
@@ -281,8 +338,17 @@ func tx(t *txFlags, fn string, args ...string) error {
 	if send != "" && send != "0" {
 		cmd = append(cmd, "-send", send+"ugnot")
 	}
-	cmd = append(cmd, "-gas-fee", "2000000ugnot", "-gas-wanted", "30000000",
+	cmd = append(cmd, "-gas-fee", t.gasFee, "-gas-wanted", strconv.FormatInt(t.gasWanted, 10),
 		"-broadcast", "-remote", t.remote, "-chainid", t.chainid, "-insecure-password-stdin", t.key)
+	return cmd, nil
+}
+
+// tx calls a realm function. A trailing "send", <ugnot> pair attaches coins.
+func tx(t *txFlags, fn string, args ...string) error {
+	cmd, err := txCommand(t, fn, args...)
+	if err != nil {
+		return err
+	}
 	out, err := run(t.gnokey, cmd...)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, out)
@@ -305,6 +371,15 @@ func run(bin string, args ...string) (string, error) {
 		return string(out), fmt.Errorf("%s %s: %w", bin, strings.Join(args, " "), err)
 	}
 	return string(out), nil
+}
+
+// parseCoin accepts only positive integer ugnot amounts.
+func parseCoin(s string) (int64, error) {
+	amount, ok := strings.CutSuffix(s, "ugnot")
+	if !ok {
+		return 0, fmt.Errorf("missing ugnot denom")
+	}
+	return strconv.ParseInt(amount, 10, 64)
 }
 
 // typedInt64 parses gnokey's "(4000000 int64)" strictly: a malformed answer

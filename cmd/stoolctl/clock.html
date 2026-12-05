@@ -35,7 +35,7 @@
         if (!response.ok) throw new Error();
         const result = (await response.json()).result.response.ResponseBase;
         if (result.Error || !result.Data) throw new Error();
-        status = atob(result.Data).trim();
+        status = new TextDecoder().decode(Uint8Array.from(atob(result.Data), c => c.charCodeAt(0))).trim();
       } catch {
         status = "Cannot read the node. Retrying…";
       }

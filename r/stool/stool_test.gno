@@ -429,7 +429,7 @@ func TestRender(cur realm, t *testing.T) {
 		t.Fatalf("table render missing escrow or controls:\n%s", tbl)
 	}
 	pay := Render("book/1")
-	if !contains(tbl, ":book/1") || contains(tbl, "exec=\"Book\"") || !contains(pay, "-send \"1500000ugnot\"") || !contains(pay, "-gas-fee 2000000ugnot") || !contains(pay, "-gas-wanted 30000000") {
+	if !contains(tbl, ":book/1") || contains(tbl, "exec=\"Book\"") || !contains(pay, "-send \"1500000ugnot\"") || !contains(pay, "-gas-fee ${GAS_FEE:-1000000ugnot}") || !contains(pay, "-gas-wanted ${GAS_WANTED:-300000000}") {
 		t.Fatalf("table render missing a payable booking command or link:\n%s", tbl)
 	}
 
@@ -505,6 +505,29 @@ func TestRenderSettlementKeepsGuests(cur realm, t *testing.T) {
 	}
 }
 
+func TestRenderFullTableAndFreePot(cur realm, t *testing.T) {
+	id := openTable(cur, 1, 0, 1)
+	fundRealm(1000)
+	b := bookAs(cur, bob, id, 0)
+	round := roundOf(t, b)
+	page := Render("t/1")
+	if !contains(page, "This sitting is full") || contains(page, ":book/1") {
+		t.Fatalf("full table did not explain availability:\n%s", page)
+	}
+	if got := Render("book/1"); !contains(got, "full") {
+		t.Fatalf("full booking page = %s", got)
+	}
+	skipToDeadline(round, 1)
+	CloseRound(cross(cur), id, round)
+	page = Render("round/1/" + strconv.FormatInt(round, 10))
+	if contains(page, "Forfeited pot") || contains(page, "Host payout") || contains(page, "Deposit |") {
+		t.Fatalf("free table showed zero pot or deposit rows:\n%s", page)
+	}
+	if !contains(Render("b/1"), "forfeited") {
+		t.Fatalf("free no-show lost its status")
+	}
+}
+
 func TestHostLimitAndBoardRange(cur realm, t *testing.T) {
 	id := openTable(cur, 2, 0, 10)
 	for i := 1; i < 8; i++ {
@@ -517,8 +540,18 @@ func TestHostLimitAndBoardRange(cur realm, t *testing.T) {
 		CloseTable(cross(cur), id)
 	}
 	page := Render("")
-	if contains(page, "Old table") || contains(page, "Back room") || !contains(page, "Recent table") {
-		t.Fatalf("board did not limit the browse range")
+	if !contains(page, "Recent table") {
+		t.Fatalf("board did not list recent tables")
+	}
+	// The closed archive has its own 50-row window.
+	for i := 0; i < maxListed+5; i++ {
+		id = OpenTable(cross(cur), "Gap table", 1, 0, 10)
+		CloseTable(cross(cur), id)
+	}
+	id = OpenTable(cross(cur), "Open across gap", 2, 0, 10)
+	page = Render("")
+	if !contains(page, "Open across gap") {
+		t.Fatalf("board hid an open table behind newer closed ids:\n%s", page)
 	}
 	if !contains(Render("t/1"), "Back room") {
 		t.Fatalf("older table lost its direct link")
