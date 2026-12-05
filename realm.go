@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-//go:embed r/stool2/gnomod.toml
+//go:embed r/stool3/gnomod.toml
 var manifest string
 
 // RealmPath is the deployable module named in the embedded manifest.
@@ -15,5 +15,5 @@ func RealmPath() string {
 			return strings.TrimSuffix(name, `"`)
 		}
 	}
-	panic("missing module in r/stool2/gnomod.toml")
+	panic("missing module in r/stool3/gnomod.toml")
 }

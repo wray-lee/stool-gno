@@ -29,7 +29,7 @@ addkey host  "legal winner thank year wave sausage worth useful legal winner tha
 addkey guest "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless"
 addkey late  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
-"$GNODEV" local "$ROOT/r/stool" --no-watch --interactive=false --node-rpc-listener 127.0.0.1:26657 --web-listener 127.0.0.1:8888 --no-replay --empty-blocks=false --home "$STOOL_DEMO_KEY_DIR" >"$WORK/node.log" 2>&1 &
+"$GNODEV" local "$ROOT/r/stool3" --no-watch --interactive=false --node-rpc-listener 127.0.0.1:26657 --web-listener 127.0.0.1:8888 --no-replay --empty-blocks=false --home "$STOOL_DEMO_KEY_DIR" >"$WORK/node.log" 2>&1 &
 NODE=$!
 for ((i=0; i<90; i++)); do grep -q 'node is ready' "$WORK/node.log" && break; kill -0 "$NODE" 2>/dev/null || break; sleep 1; done
 grep -q 'node is ready' "$WORK/node.log" || { echo 'gnodev failed to start; check GNOROOT and local ports 8888/26657' >&2; exit 1; }

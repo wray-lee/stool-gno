@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,10 +107,36 @@ func TestTxCommandPasswordStdin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		joined := strings.Join(cmd, " ")
-		if !strings.Contains(joined, "-insecure-password-stdin alice") {
-			t.Fatalf("password flag missing: %s", joined)
+		if got := slices.Contains(cmd, "-insecure-password-stdin"); got != passwordStdin {
+			t.Fatalf("password-stdin=%v: insecure flag present=%v: %v", passwordStdin, got, cmd)
 		}
+		if cmd[len(cmd)-1] != "alice" {
+			t.Fatalf("key is not the final argument: %v", cmd)
+		}
+	}
+}
+
+func TestBookRejectsStaleRound(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "gnokey")
+	script := "#!/bin/sh\ncase \"$*\" in\n  *vm/qeval*CurrentRound*) echo 'data: (43 int64)' ;;\n  *) echo 'data: (2000000 int64)' ;;\nesac\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := book([]string{"-gnokey", bin, "-key", "bob", "-id", "1", "-round", "42"})
+	if err == nil || !strings.Contains(err.Error(), "stale booking round 42") {
+		t.Fatalf("stale round error = %v", err)
+	}
+}
+
+func TestTxDefaultUsesSecureTerminalAndForwardsStderr(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "gnokey")
+	script := "#!/bin/sh\ncase \" $* \" in *' -insecure-password-stdin '*) exit 9 ;; esac\necho 'prompt: Enter password.' >&2\necho 'OK!'\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runWithStdin(bin, nil, "maketx", "call")
+	if err != nil || !strings.Contains(out, "prompt: Enter password.") || !strings.Contains(out, "OK!") {
+		t.Fatalf("stderr was not forwarded: out=%q err=%v", out, err)
 	}
 }
 
@@ -158,7 +185,7 @@ func TestWriteStdoutIncludesIDs(t *testing.T) {
 		t.Fatalf("missing explicit table id: %s", out)
 	}
 	out = capture(func() error {
-		_, err := book([]string{"-gnokey", bin, "-key", "bob", "-id", "1"})
+		_, err := book([]string{"-gnokey", bin, "-key", "bob", "-id", "1", "-round", "42"})
 		return err
 	})
 	if !strings.Contains(out, "(9 int)") || !strings.Contains(out, "BOOKING ID:  9") {

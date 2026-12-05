@@ -1,4 +1,4 @@
-package stool2
+package stool3
 
 import (
 	"chain"
@@ -436,6 +436,9 @@ func TestRender(cur realm, t *testing.T) {
 	if !contains(tbl, ":book/1") || contains(tbl, "exec=\"Book\"") || !contains(pay, "-send \"1500000ugnot\"") || !contains(pay, "-gas-fee ${GAS_FEE:-1000000ugnot}") || !contains(pay, "-gas-wanted ${GAS_WANTED:-300000000}") {
 		t.Fatalf("table render missing a payable booking command or link:\n%s", tbl)
 	}
+	if !contains(pay, "-args 1 -args "+strconv.FormatInt(round, 10)) || contains(pay, "-password-stdin") {
+		t.Fatalf("booking command is not raw interactive gnokey syntax:\n%s", pay)
+	}
 
 	clockPath := "clock/1/" + strconv.FormatInt(round, 10)
 	if !contains(Render(clockPath), "Check-in opens in ") {
@@ -575,7 +578,7 @@ func TestBookRejectsStaleRound(cur realm, t *testing.T) {
 	if BookingCount() != 0 || EscrowBalance(id, round) != 0 {
 		t.Fatal("stale booking changed state")
 	}
-	if got := Render("book/1"); !contains(got, "round "+strconv.FormatInt(CurrentRound(window)+1, 10)) || !contains(got, "-args 1 "+strconv.FormatInt(CurrentRound(window)+1, 10)) {
+	if got := Render("book/1"); !contains(got, "round "+strconv.FormatInt(CurrentRound(window)+1, 10)) || !contains(got, "-args 1 -args "+strconv.FormatInt(CurrentRound(window)+1, 10)) {
 		t.Fatalf("booking page did not pin current round: %s", got)
 	}
 }

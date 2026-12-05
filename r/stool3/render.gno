@@ -1,4 +1,4 @@
-package stool2
+package stool3
 
 import (
 	"chain/runtime"
@@ -231,9 +231,9 @@ func renderBook(raw string) string {
 		"Set `KEY`, `RPC` and `CHAIN_ID` for your node, then sign with your local key.\n\n" +
 		"```sh\ngnokey maketx call \\\n" +
 		"  -pkgpath \"" + pkgPath + "\" \\\n" +
-		"  -func Book -args " + strconv.Itoa(id) + " " + strconv.FormatInt(round, 10) + " \\\n" + send +
+		"  -func Book -args " + strconv.Itoa(id) + " -args " + strconv.FormatInt(round, 10) + " \\\n" + send +
 		"  -gas-fee ${GAS_FEE:-1000000ugnot} \\\n  -gas-wanted ${GAS_WANTED:-300000000} \\\n" +
-		"  -remote \"${RPC:?}\" \\\n  -chainid \"${CHAIN_ID:?}\" \\\n  -broadcast -password-stdin \"${KEY:?}\"\n```\n\n" +
+		"  -remote \"${RPC:?}\" \\\n  -chainid \"${CHAIN_ID:?}\" \\\n  -broadcast \"${KEY:?}\"\n```\n\n" +
 		"[Back to the table](/r/" + webPath + ":t/" + strconv.Itoa(id) + ")\n"
 }
 

@@ -19,6 +19,7 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"io"
@@ -129,12 +130,12 @@ Reads (no key, just gnokey):
 
 Writes (sign with a gnokey key):
   open     -remote <rpc> -key <key> -name <name> -seats <n> -deposit <ugnot> -window <blocks>
-  book     -remote <rpc> -key <key> -id <table>
+  book     -remote <rpc> -key <key> -id <table> [-round <round>]
   checkin  -remote <rpc> -key <key> -id <booking>
   close    -remote <rpc> -key <key> -id <table> -round <round>
 
 Flags: -chainid (default dev), -gnokey (default gnokey), -gas-fee (default 1000000ugnot),
-       -gas-wanted (default 300000000), -password-stdin, -realm (default ` + realmPath + `).`)
+       -gas-wanted (default 300000000), -password-stdin (deliberate piping only), -realm (default ` + realmPath + `).`)
 }
 
 // ---------------------------------------------------------------------------
@@ -297,6 +298,7 @@ func open(args []string) (txResult, error) {
 func book(args []string) (txResult, error) {
 	fs, t := newTxFlags("book")
 	id := fs.Int("id", 0, "table id")
+	expectedRound := fs.Int64("round", 0, "expected round (default: current next round)")
 	if err := parseFlags(fs, args); err != nil {
 		return txResult{}, err
 	}
@@ -313,6 +315,9 @@ func book(args []string) (txResult, error) {
 	}
 	if round < 1 {
 		return txResult{}, fmt.Errorf("invalid next round %d", round)
+	}
+	if *expectedRound > 0 && *expectedRound != round {
+		return txResult{}, fmt.Errorf("stale booking round %d: table is now taking bookings for round %d; refresh book -round %d", *expectedRound, round, round)
 	}
 	v, err := eval(t.gnokey, t.remote, t.realm, "TableDeposit("+strconv.Itoa(*id)+")")
 	if err != nil {
@@ -382,7 +387,11 @@ func txCommand(t *txFlags, fn string, args ...string) ([]string, error) {
 		cmd = append(cmd, "-send", send+"ugnot")
 	}
 	cmd = append(cmd, "-gas-fee", t.gasFee, "-gas-wanted", strconv.FormatInt(t.gasWanted, 10),
-		"-broadcast", "-remote", t.remote, "-chainid", t.chainid, "-insecure-password-stdin", t.key)
+		"-broadcast", "-remote", t.remote, "-chainid", t.chainid)
+	if t.passwordStdin {
+		cmd = append(cmd, "-insecure-password-stdin")
+	}
+	cmd = append(cmd, t.key)
 	return cmd, nil
 }
 
@@ -397,7 +406,7 @@ func tx(t *txFlags, fn string, args ...string) (txResult, error) {
 	if err != nil {
 		return txResult{}, err
 	}
-	var stdin io.Reader = strings.NewReader("\n")
+	var stdin io.Reader
 	if t.passwordStdin {
 		stdin = os.Stdin
 	}
@@ -433,7 +442,17 @@ func run(bin string, args ...string) (string, error) {
 func runWithStdin(bin string, stdin io.Reader, args ...string) (string, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Stdin = stdin
-	out, err := cmd.CombinedOutput()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	out := stdout.String()
+	if stderr.Len() > 0 {
+		if out != "" {
+			out += "\n"
+		}
+		out += stderr.String()
+	}
 	if err != nil {
 		return string(out), fmt.Errorf("%s %s: %w", bin, strings.Join(args, " "), err)
 	}
