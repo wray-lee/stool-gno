@@ -104,14 +104,13 @@ signer, change only `module` in the manifest and rebuild `stoolctl`. The
 realm derives its address and links from its loaded path.
 
 The fixed realm is live on Onyx (deployment tx
-`7kFRa3D8f/N/bdS8r4AwRmgFfA/woaPX2Cx1+AFZVv8=`, height 1,638,338).
-Right after the broadcast the package was `inert` ("waiting for a package
-approver to enable it"); Onyx package review then enabled it.
+`XUnby4K640NeB1KeuRJ5L4WeDW1wjzQzf8AvDk/wL6Q=`, height 1,638,969). Package
+status is `live`; Onyx package review enables a newly deployed realm.
 
 - **Board:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2
-- **Demo table:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:t/1
-- **Round 81926:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:round/1/81926
-- **Receipts:** [host](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:b/1), [guest](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:b/2)
+- **Demo table:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:t/3
+- **Settled round 163944:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:round/3/163944
+- **Receipts:** [host, won 4 GNOT](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:b/4), [guest, forfeited](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:b/5)
 
 Demo video: https://github.com/wray-lee/stool-gno/releases/tag/v0.2.0
 
@@ -119,45 +118,81 @@ The original v0.1.0 realm remains live at https://onyx.testnets.gno.land/r/g1q85
 
 ## How judges can try it
 
-Open the demo table and inspect round 81926 and both receipts. The round settled
-at block 1,638,524: the 4 GNOT escrow is empty and each checked-in guest received
-2 GNOT. The host and guest addresses and all transactions are public.
+Open table 3 and round 163944, then both receipts. The round settled at block
+1,639,442: escrow held 4,000,000 ugnot after the two bookings and 0 ugnot after
+settlement. Booking #4 (the host, who checked in) was paid 4 GNOT on a 2 GNOT
+stake; booking #5 (the guest, who did not check in) forfeited its deposit. The
+host's bank balance went from 42,300,703 ugnot at block 1,639,441 to 46,300,703
+at block 1,639,443. The guest key paid the close transaction's gas.
 
-To make your own table from the board, copy the generated gnokey command and
-run it with a funded Onyx key. For a faster CLI flow, build `stoolctl` and use
-your key with `-password-stdin`:
+### Two-key walkthrough
+
+Every write below names `-remote`, `-chainid` and `-password-stdin`; the CLI
+reads the password from the terminal prompt. Use two funded Onyx keys and put
+the table id printed by `open` into `TABLE`. Use the booking ids printed by
+`book` for `checkin`.
 
 ```sh
 export RPC=https://rpc.onyx.testnets.gno.land:443
-./bin/stoolctl open -key "$KEY" -name "Judge table" -seats 4 -deposit 2000000 -window 50 -remote "$RPC" -chainid onyx-1 -password-stdin
+export CHAIN_ID=onyx-1
+HOST_KEY=<host-key-name>
+GUEST_KEY=<guest-key-name>
+
 ./bin/stoolctl board -remote "$RPC"
+
+# Host opens the table. It prints TABLE ID: N.
+./bin/stoolctl open -key "$HOST_KEY" -name "Judge table" -seats 2 -deposit 2000000 -window 20 -remote "$RPC" -chainid "$CHAIN_ID" -password-stdin
+TABLE=<table-id>
+
+# Both keys book the same round. Each prints BOOKING ID: M (round R).
+./bin/stoolctl book -key "$HOST_KEY"  -id "$TABLE" -remote "$RPC" -chainid "$CHAIN_ID" -password-stdin
+HOST_BOOK=<booking-id>
+./bin/stoolctl book -key "$GUEST_KEY" -id "$TABLE" -remote "$RPC" -chainid "$CHAIN_ID" -password-stdin
+GUEST_BOOK=<booking-id>
+ROUND=<round-printed-by-book>
+
+# `table` shows the check-in block range for ROUND.
+./bin/stoolctl table -id "$TABLE" -remote "$RPC"
+
+# During that range only the host checks in.
+./bin/stoolctl checkin -key "$HOST_KEY" -id "$HOST_BOOK" -remote "$RPC" -chainid "$CHAIN_ID" -password-stdin
+
+# Wait until the round's last block, then settle. Anyone may call close.
+./bin/stoolctl close -key "$GUEST_KEY" -id "$TABLE" -round "$ROUND" -remote "$RPC" -chainid "$CHAIN_ID" -password-stdin
+
+# The host receipt says "won 4 GNOT"; the guest receipt says "forfeited".
+./bin/stoolctl receipt -id "$HOST_BOOK" -remote "$RPC"
+./bin/stoolctl receipt -id "$GUEST_BOOK" -remote "$RPC"
 ```
 
-Then book from a second funded key using the table id printed by `open`.
-Bookings target the next round; `table` shows its check-in block range.
-Check in during that range with `checkin -key <guest-key> -id <booking-id>`,
-then settle after the deadline with `close -key <key> -id <table-id> -round <round>`.
-All write commands accept `-password-stdin`; omit it for an unprotected key.
-New Onyx accounts must also hold enough GNOT for the realm storage deposit
-(a few GNOT in this demo, not just the 2 GNOT seat deposit).
+For an unprotected key, still pass `-password-stdin` and press Enter at the
+prompt. New Onyx accounts must also hold enough GNOT for the realm storage
+deposit (a few GNOT in this demo, not just the 2 GNOT seat deposit).
 
 ### Verified demo transactions
 
+Table 3, mixed attendance: one checked in, one no-show.
+
 | Step | Tx hash | Height |
 |---|---|---:|
-| addpkg | `7kFRa3D8f/N/bdS8r4AwRmgFfA/woaPX2Cx1+AFZVv8=` | 1,638,338 |
-| OpenTable | `hsbVzpH0NbHK4A44V2dfvqOMmA4e5j6v+frYLFWEgYM=` | 1,638,472 |
-| Host Book | `+MHxIG888qqAWkZ/2W3QEW+WRQ0xhB/QW3HhaPbg6+o=` | 1,638,485 |
-| Guest Book | `1jBGgwAHAHh2oEkLveS6StDWIw0G2mqs9JFhhkF71yo=` | 1,638,499 |
-| Host CheckIn | `OpGPiLQJ69KNvqAuD3zZ57xBTv26ZKKinT8bz4gDhTE=` | 1,638,510 |
-| Guest CheckIn | `53MbdygjA3uMPdlVZSmmtZxzA7Clf7FW0h+FJ2gUkSU=` | 1,638,511 |
-| CloseRound | `9yrVW9GYDEr3ce8pABaK9pDiKm70uaFjImYPyqzpggw=` | 1,638,524 |
+| addpkg (stool2) | `XUnby4K640NeB1KeuRJ5L4WeDW1wjzQzf8AvDk/wL6Q=` | 1,638,969 |
+| OpenTable (table 3) | `Ta+wQQ+ZDFKXxK/BG/aZpLwRkDYjglP3kbrcwAdkX0k=` | 1,639,423 |
+| Book (host, booking 4) | `F0fwF/nyM+g0NoSMS/k+9ZCU38bRtkftSchx2BcfV58=` | 1,639,424 |
+| Book (guest, booking 5) | `9dPukQVYwJywSDtDhRJjqA5fGLaSJzyk1tzQHFCK5J8=` | 1,639,425 |
+| CheckIn (host, booking 4) | `wFmSWqmrGRa+dEaMJjH19htJuIu02dlw/OMPgDY9Io0=` | 1,639,431 |
+| CloseRound (table 3, round 163944) | `lcSZKr5peCoHB3xD591K/oauiJnghH2z2ckISQ/OR/4=` | 1,639,442 |
 
-The derived escrow address for round 81926 was
-`g1uexhj62l64l9yt9wl635q8863a4c5r2e58t9lk`. It held `4000000ugnot`
-after both bookings and `0ugnot` after settlement. Check package status with:
+The derived escrow address for round 163944 was
+`g14u59adpa6ctlygn092m7q2vd5l7g7n6e50p8ea`. It held `4000000ugnot`
+after both bookings and `0ugnot` after settlement. Booking 4 says
+`won 4 GNOT`; booking 5 says `forfeited`. Balances at block height 1,639,441:
+escrow `4000000ugnot`, host `42300703ugnot`, guest `4428597ugnot`.
+At height 1,639,443: escrow empty, host `46300703ugnot` (+4,000,000),
+guest `3846497ugnot` (the guest paid the close gas). Check package status with:
 
 ```sh
+export RPC=https://rpc.onyx.testnets.gno.land:443
+export REALM=gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2
 gnokey query vm/qpkgmeta_json -data "$REALM" -remote "$RPC"
 ```
 
@@ -170,8 +205,9 @@ response parsing and subcommand routing.
 
 The board lists the newest 50 open tables and the newest 50 closed tables
 independently, so newer closures cannot hide a table that is still open.
-Direct links keep older tables and receipts accessible. Native Gnoweb pages
-show the height at render time.
+A booking carries the round its client displayed and the realm rejects a
+stale round before moving the deposit. Direct links keep older tables and
+receipts accessible. Native Gnoweb pages show the height at render time.
 The live clock updates automatically. Settlement needs a transaction after the
 deadline. The round page and booking receipts provide a path to it.
 

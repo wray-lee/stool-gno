@@ -20,14 +20,15 @@ The native Gnoweb UI provides a board, table seat map, booking commands, live ro
 
 ## Links
 
-- Live realm: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool
-- Demo table: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:t/1
-- Settled round: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:round/1/81926
+- Live realm: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2
+- Demo table: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:t/3
+- Settled round: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:round/3/163944
 - GitHub: https://github.com/wray-lee/stool-gno
-- Demo video: https://github.com/wray-lee/stool-gno/releases/tag/v0.1.0
+- Demo video: https://github.com/wray-lee/stool-gno/releases/tag/v0.2.0
+- v1 realm: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool
 
 ## Demo evidence
 
-Deployment tx: 7kFRa3D8f/N/bdS8r4AwRmgFfA/woaPX2Cx1+AFZVv8=
+Deployment tx: XUnby4K640NeB1KeuRJ5L4WeDW1wjzQzf8AvDk/wL6Q= (height 1,638,969)
 
-The live demo opened table 1 with a 2 GNOT deposit and 20-block rounds, booked two seats in round 81926, checked in both guests, and settled at height 1,638,524. Escrow held 4,000,000 ugnot before settlement and 0 ugnot after; each receipt shows a 2 GNOT win. Full transaction hashes and judge instructions are in the README.
+The live demo opened table 3 with a 2 GNOT deposit and 10-block rounds, booked two seats in round 163944, checked in only the host, and settled at height 1,639,442. Escrow held 4,000,000 ugnot before settlement and 0 ugnot after. Booking #4 (host) was paid 4 GNOT on a 2 GNOT stake; booking #5 (guest) forfeited. The host balance moved from 42,300,703 to 46,300,703 ugnot over the settlement. Full transaction hashes and the two-key judge walkthrough are in the README.
