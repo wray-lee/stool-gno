@@ -26,9 +26,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	stool "stoolctl"
 )
 
-const realmPath = "gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool"
+var realmPath = stool.RealmPath()
 
 func main() {
 	// Accept "stoolctl <flags> <command>" and "stoolctl <command> <flags>".
@@ -48,6 +50,8 @@ func main() {
 		err = readRendered(args, "b/")
 	case "escrow":
 		err = escrow(args)
+	case "live":
+		err = live(args)
 	case "open":
 		err = open(args)
 	case "book":
@@ -71,18 +75,25 @@ func main() {
 
 var commands = map[string]bool{
 	"board": true, "table": true, "receipt": true, "escrow": true,
-	"open": true, "book": true, "checkin": true, "close": true,
+	"open": true, "book": true, "checkin": true, "close": true, "live": true,
 	"help": true, "-h": true, "--help": true,
 }
 
 // moveCommandFirst puts the subcommand ahead of any leading flags.
 func moveCommandFirst(args []string) []string {
-	for i, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if commands[a] {
 			out := []string{a}
 			out = append(out, args[:i]...)
 			out = append(out, args[i+1:]...)
 			return out
+		}
+		if !strings.HasPrefix(a, "-") {
+			break
+		}
+		if !strings.Contains(a, "=") {
+			i++ // skip the flag value, even if it looks like a command
 		}
 	}
 	return args
@@ -96,6 +107,7 @@ Reads (no key, just gnokey):
   table    -remote <rpc> -id <table>
   receipt  -remote <rpc> -id <booking>
   escrow   -remote <rpc> -id <table> -round <round>
+  live     -remote <rpc> -id <table> -round <round>    live browser clock
 
 Writes (sign with a gnokey key):
   open     -remote <rpc> -key <key> -name <name> -seats <n> -deposit <ugnot> -window <blocks>
@@ -103,7 +115,7 @@ Writes (sign with a gnokey key):
   checkin  -remote <rpc> -key <key> -id <booking>
   close    -remote <rpc> -key <key> -id <table> -round <round>
 
-Flags: -chainid (default dev), -gnokey (default gnokey), -realm (default gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool).`)
+Flags: -chainid (default dev), -gnokey (default gnokey), -realm (default ` + realmPath + `).`)
 }
 
 // ---------------------------------------------------------------------------
@@ -169,7 +181,7 @@ func escrow(args []string) error {
 	}
 	fmt.Printf("balance %s ugnot\n", formatUgnot(amount))
 	sub := "round/" + strconv.Itoa(r.id) + "/" + strconv.FormatInt(*round, 10)
-	fmt.Printf("derive  chain.DerivePkgSubAddr(%s, %s) is the address above\n", quote(strings.TrimPrefix(r.realm, "gno.land/r/")), quote(sub))
+	fmt.Printf("derive  chain.DerivePkgSubAddr(%s, %s) is the address above\n", quote(r.realm), quote(sub))
 	return nil
 }
 
@@ -228,8 +240,11 @@ func book(args []string) error {
 		return err
 	}
 	dep, err := typedInt64(v)
-	if err != nil || dep < 0 {
-		return fmt.Errorf("invalid deposit %q: %v", v, err)
+	if err != nil {
+		return fmt.Errorf("invalid deposit %q: %w", v, err)
+	}
+	if dep < 0 || dep > 1_000_000_000 {
+		return fmt.Errorf("deposit %d ugnot is outside the allowed range", dep)
 	}
 	return tx(t, "Book", strconv.Itoa(*id), "send", strconv.FormatInt(dep, 10))
 }
@@ -296,11 +311,11 @@ func run(bin string, args ...string) (string, error) {
 // must never turn a deposit or a balance into 0.
 func typedInt64(s string) (int64, error) {
 	s = strings.TrimSpace(s)
-	i := strings.IndexByte(s, ' ')
-	if !strings.HasPrefix(s, "(") || !strings.HasSuffix(s, " int64)") || i < 1 {
+	value, ok := strings.CutSuffix(s, " int64)")
+	if !ok || !strings.HasPrefix(value, "(") {
 		return 0, fmt.Errorf("expected an int64 value")
 	}
-	return strconv.ParseInt(s[1:i], 10, 64)
+	return strconv.ParseInt(value[1:], 10, 64)
 }
 
 // formatUgnot prints a raw ugnot amount with thousands separators.
@@ -321,20 +336,6 @@ func formatUgnot(n int64) string {
 		return "-" + string(out)
 	}
 	return string(out)
-}
-
-// gnot prints micro-denominated ugnot as GNOT with 6 decimals trimmed.
-func gnot(ugnot int64) string {
-	if ugnot == 0 {
-		return "0 GNOT"
-	}
-	whole, frac := ugnot/1000000, ugnot%1000000
-	if frac == 0 {
-		return strconv.FormatInt(whole, 10) + " GNOT"
-	}
-	f := strconv.FormatInt(frac+1000000, 10)[1:]
-	f = strings.TrimRight(f, "0")
-	return strconv.FormatInt(whole, 10) + "." + f + " GNOT"
 }
 
 // unescapeBody turns the escaped string gnokey prints for a Render value back

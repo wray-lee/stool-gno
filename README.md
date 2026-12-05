@@ -1,10 +1,10 @@
-# Stool
+# Stool Tavern
 
 A reservation board with a no-show deposit, for Gno.land.
 
 A host opens a *table*: a number of seats, a deposit per seat, and a round
 length in blocks. A guest books a seat in the next round and pays the deposit.
-Check in before the round ends and the deposit comes back. Don't, and that
+Check in during that round and get the deposit back at settlement. Don't, and that
 deposit is split among the guests of the same round who did check in. If nobody
 checks in, the host takes the pot.
 
@@ -12,153 +12,108 @@ The point is the money model: **every (table, round) keeps its coins at its own
 derived address**. The address is a pure function of the table id and the round:
 
 ```
-chain.DerivePkgSubAddr("gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool", "round/<table>/<round>")
+chain.DerivePkgSubAddr(realmPath, "round/<table>/<round>")
 ```
 
-Anyone can compute it off-chain, read its balance with a plain bank query, and
-check it against the deposits booked for that round. Realm state holds no
-balances at all, so "the escrow covers the bookings" is a fact you can verify
-without trusting this realm's own getters. That is the part of Gno's
-[realm sub-identities](https://github.com/gnolang/gno) (`cur.Sub`,
-`chain.DerivePkgSubAddr`, v1.8.1+) that this project is built to show.
-
-## Why it is worth using
-
-- **For hosts:** a headcount you can rely on. A seat that is booked costs the
-  guest real money if they vanish, and the penalty goes to the people who did
-  show up, not to the host.
-- **For guests:** the deposit is a refundable deposit, not a booking fee. On a
-  no-show the other guests receive the pot; on a check-in the deposit comes
-  back. The host receives the pot only when nobody checked in at all.
-- **For anyone:** the escrow is auditable per round at a derived address, and
-  settlement is permissionless: anyone can close a finished round.
+The realm path comes from [r/stool/gnomod.toml](r/stool/gnomod.toml). Use
+`stoolctl escrow -id <table> -round <round>` to see the address, then
+`gnokey query bank/balances/<address> -remote "$RPC"` to read its balance
+directly from the bank. Every round has independent escrow.
 
 ## How it works
 
-State is three AVL trees (`tables`, `books`, `roundIdx`) plus
-an occupancy counter and a closed flag per round. No coin balance is stored.
+Round `r` with window `w` spans blocks `[(r−1)w, rw)`. A booking
+always targets the next round, so every guest has a full `w` blocks for
+check-in. For example, with `w = 500`, check-in for round 2 works from block
+500 through 999. At block 1000, anyone can settle it.
 
 | Call | Who | What |
 |---|---|---|
-| `OpenTable(name, seats, deposit, window)` | anyone | becomes host; seats 1..50, window 1..1000000 blocks |
-| `CloseTable(id)` | host | stops new bookings; existing ones settle |
-| `Book(id)` | anyone | books the next round; must send exactly `deposit` ugnot |
-| `CheckIn(bookingID)` | the guest | marks attendance during the check-in window |
-| `CloseRound(id, round)` | anyone | after the round: refund checked-in guests + split the pot, or pay the host if nobody came |
-| `RoundAddress(id, round)` / `EscrowBalance(id, round)` | read-only | the derived escrow address and its live balance |
-| `GetTable` / `GetBooking` / `RoundBookings` / `TableDeposit` / `BookingRound` | read-only | state, for clients and `vm/qeval_json` |
+| `OpenTable(name, seats, deposit, window)` | Host | Open a table with 1–50 seats and 1–1,000,000 blocks per round. Each host can have eight open tables. |
+| `Book(tableID)` | Guest | Send the exact deposit in ugnot and reserve one seat in the next round. |
+| `CheckIn(bookingID)` | The booking’s guest | Mark attendance during the booked round. |
+| `CloseRound(tableID, round)` | Anyone | Settle after the deadline. Guests who checked in get their deposits back and share the no-show deposits. If nobody checked in, the host receives the pot. |
+| `CloseTable(tableID)` | The host | Stop bookings and refund the upcoming round. The running round keeps its check-in window. |
 
-Payment is guarded the canonical way: `cur.Previous().IsUserCall()` plus an
-exact `unsafe.OriginSend().amountOf("ugnot")` check. `CloseRound`
-moves coins with a `BankerTypeRealmSend` banker built from the round's
-sub-realm token, so it can only ever spend that round's own balance.
+Escrow uses `cur.Sub` and a `BankerTypeRealmSend` banker bound to
+that round’s address. The replayable local demo verifies transfers against
+actual on-chain balances on its dev chain.
 
-## Repo layout
+## Run locally
 
-```
-r/stool/          the realm
-  stool.gno       state and writes
-  render.gno      gnoweb pages: board, table, booking receipt, round
-  stool_test.gno  unit tests
-cmd/stoolctl/     CLI client (reads + writes) built on gnokey
-scripts/demo.sh   end-to-end demo on a local gnodev node
-scripts/deploy.sh deploy recipe for a testnet (does not run here)
-```
-
-## Run it
-
-Requirements: Go, and the `gno`, `gnodev` and `gnokey` binaries.
-Build them from the `gnolang/gno` tree at the release the target chain runs
-(onyx reports `v1.8.1-rc.1` at the time of writing; `cur.Sub` needs
-v1.8.1 or later):
+From the repository root, install the pinned Gno release with Go 1.25.9
+or later. The source revision for `v1.8.1-rc.1` is
+`296f29ac3a70e2110bdc84c0975aa43625b31132`.
 
 ```sh
-git clone https://github.com/gnolang/gno && cd gno
-go install ./gnovm/cmd/gno ./contribs/gnodev ./gno.land/cmd/gnokey
-```
-
-Tests:
-
-```sh
-cd r/stool && gno test -v .        # or: gno test ./... from the repo root
-```
-
-Local node:
-
-```sh
-cd /path/to/stool
-gnodev local . --no-watch --interactive=false
-```
-
-Then open `http://127.0.0.1:8888/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool` for the board, or drive it from a
-terminal. The CLI reads the deposit from chain state, so `book` takes no
-amount:
-
-```sh
+git clone --depth 1 --branch v1.8.1-rc.1 https://github.com/gnolang/gno ../gno-v1.8.1-rc.1
+export GNOROOT="$(cd ../gno-v1.8.1-rc.1 && pwd)"
+export PATH="$(go env GOPATH)/bin:$PATH"
+(cd "$GNOROOT" && go install ./gnovm/cmd/gno ./gno.land/cmd/gnokey)
+(cd "$GNOROOT/contribs/gnodev" && go install .)
 go build -o bin/stoolctl ./cmd/stoolctl
-export PATH=$PWD/bin:$PATH
-
-stoolctl open  -key host  -name "Back room" -seats 4 -deposit 2000000 -window 5
-stoolctl book  -key guest -id 1
-stoolctl escrow -id 1 -round 1
-stoolctl checkin -key guest -id 1
-# once the round has ended:
-stoolctl close -key guest -id 1 -round 1
-stoolctl table -id 1
-```
-
-On a non-default node add `-remote` and `-chainid`, e.g.
-`stoolctl -remote https://rpc.onyx.testnets.gno.land:443 -chainid onyx-1 board`.
-
-The whole flow, including a two-guest round and the split, runs by itself:
-
-```sh
+(cd r/stool && gno test -v .)
+go test ./...
 ./scripts/demo.sh
 ```
 
-## Deploy
+The demo runs a disposable local chain on ports 26657 and 8888. It books
+two 2 GNOT seats in the same round, checks that duplicate and out-of-window
+transactions are rejected, and verifies a 4 GNOT pot before settlement
+and zero escrow afterward.
 
-`scripts/deploy.sh` builds the `addpkg` transaction; it is not run in this
-repo. Two things to know before deploying:
-
-1. **The path.** This repo is committed with the final deployable path
-   `gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool`: the owner's own address namespace on onyx-1, which needs no
-   registration. `pkgPath` in the realm, `realmPath` in the CLI, `gnomod.toml`,
-   the demo and these docs all use it. To redeploy under another address,
-   change every one of those occurrences together.
-2. **Parking.** Onyx and mainnet run the *inert* submission policy: the deploy
-   parks the package and an approver enables it a few blocks later. A successful
-   transaction is not a live realm yet; check `vm/qpkgmeta_json` for
-   `status: live` before sharing the link.
+To browse your own local node, run this from the same directory after
+the demo exits.
 
 ```sh
-KEY=<funded gnokey key> ./scripts/deploy.sh
+gnodev local ./r/stool --no-watch --interactive=false --empty-blocks
 ```
 
-## Tests
+In a second terminal, get the board URL from the manifest.
 
-`gno test` covers: opening tables, exact-deposit rejection, seat limits,
-check-in before and after the deadline, the last-block booking boundary, two
-rounds open at once, duplicate bookings, escrow accounting, the split when some
-guests no-show, the host payout when nobody shows, early close rejection, free
-tables, render routes, and host-only close. The escrow address is checked
-against `chain.DerivePkgSubAddr` directly.
+```sh
+REALM=$(sed -n 's/^module = "\([^"]*\)"$/\1/p' r/stool/gnomod.toml)
+printf '%s\n' "http://127.0.0.1:8888/${REALM#gno.land/}"
+./bin/stoolctl board
+```
 
-What tests do **not** cover: real fee accounting (`gno test` has no gas and
-no real bank), or a round close that runs out of gas mid-way (the whole
-transaction reverts, which is the intended behaviour).
+The booking page gives you a transaction with the deposit filled in. With a
+funded local key, `./bin/stoolctl book -id <table> -key <key>` also looks up
+the deposit. Save the booking number to find its receipt and see when to
+check in or settle.
 
-## Limitations
+For a live countdown, run `./bin/stoolctl live -id 1 -round 2` and open
+the loopback URL it prints. The browser reads the selected round from the
+node every two seconds. Use `-remote` to select another RPC.
 
-- Round length is set in blocks, not wall-clock time. A round booked during
-  [r*w, (r+1)*w) closes at (r+1)*w, so every booking has at least w blocks to
-  check in. At about 3.3 s per block a 5-block window is roughly 17 seconds.
-- There is no cancellation: a guest who books cannot withdraw; they can only
-  check in. One booking per guest per round is enforced.
-- A table or round that nobody closes stays open and keeps its escrow at the
-  derived address forever. Settlement is permissionless, so anyone can fix it,
-  but nothing does it automatically.
-- The realm is unaudited. Read `stool.gno` before sending coins.
+## Onyx
+
+The manifest uses a personal-address namespace. Onyx lets an unregistered
+deployer use `gno.land/r/<their-address>/...`. To use a different funded
+signer, change only `module` in the manifest and rebuild `stoolctl`. The
+realm derives its address and links from its loaded path.
+
+The realm is pending deployment. `KEY=<funded-owner-key> ./scripts/deploy.sh`
+checks namespace ownership and broadcasts the package. A submitted package
+can stay inert until approved. Check for `status: live` before sharing a
+realm link.
+
+```sh
+RPC=https://rpc.onyx.testnets.gno.land:443
+gnokey query vm/qpkgmeta_json -data "$REALM" -remote "$RPC"
+```
+
+## Tests and limits
+
+Realm tests cover the first and last check-in blocks, an expired booking,
+duplicate bookings, next-round isolation, escrow balances and payouts,
+table closure and refunds, and the bounded board. CLI tests cover deposit
+response parsing and subcommand routing.
+
+The board lists the most recent 50 tables. Direct links keep older tables
+and receipts accessible. Native Gnoweb pages show the height at render time.
+The live clock updates automatically. Settlement needs a transaction after the
+deadline. The round page and booking receipts provide a path to it.
 
 ## License
 

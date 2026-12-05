@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Table {{.Table}}, round {{.Round}} | Stool Tavern</title>
+<style>
+  :root { color-scheme: light dark; font: 110%/1.5 "Atkinson Hyperlegible Next", system-ui, sans-serif }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center }
+  main { width: min(33rem, 85vw); border-block-start: .45rem solid #946b3e; padding-block: 1.4rem }
+  h1 { margin: 0; font: 600 clamp(2.2rem, 7vw, 4rem)/1.1 "Baskervville", Georgia, serif }
+  output { display: block; min-height: 2lh; margin: 1.4rem 0; font-size: 1.5rem; font-variant-numeric: tabular-nums }
+  button { font: inherit; padding: .4rem .8rem; cursor: pointer }
+</style>
+<main data-rpc="{{.RPC}}">
+  <h1>Table {{.Table}}, round {{.Round}}</h1>
+  <output aria-live="off">Reading the round clock…</output>
+  <button type="button">Pause updates</button>
+  <noscript>Enable JavaScript for live updates, or refresh the round page in Gnoweb.</noscript>
+</main>
+<script>
+  const output = document.querySelector("output");
+  const button = document.querySelector("button");
+  let paused = false;
+  button.addEventListener("click", () => {
+    paused = !paused;
+    button.textContent = paused ? "Resume updates" : "Pause updates";
+  });
+  async function update() {
+    if (!paused && !document.hidden) {
+      let status;
+      try {
+        const response = await fetch(document.querySelector("main").dataset.rpc, {
+          cache: "no-store", signal: AbortSignal.timeout(8000)
+        });
+        if (!response.ok) throw new Error();
+        const result = (await response.json()).result.response.ResponseBase;
+        if (result.Error || !result.Data) throw new Error();
+        status = atob(result.Data).trim();
+      } catch {
+        status = "Cannot read the node. Retrying…";
+      }
+      if (!paused) output.textContent = status;
+    }
+    setTimeout(update, 2000);
+  }
+  update();
+</script>
+</html>

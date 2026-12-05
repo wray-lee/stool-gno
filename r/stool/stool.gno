@@ -1,11 +1,17 @@
 // Package stool is a reservation board with a no-show deposit.
 //
 // A host opens a table: seats, a deposit in ugnot, and a round length in
-// blocks. A guest books a seat and pays the deposit. The guest checks in
-// before the round ends and gets the deposit back. A guest who does not check
-// in forfeits it, and the forfeited deposits are split among the guests of the
-// same round who did check in. The host takes the pot only if nobody checked
-// in. A guest can book one seat per round.
+// blocks. A guest books a seat in the next round and pays the deposit. The
+// guest checks in during that round and gets the deposit back. A guest who
+// does not check in forfeits it, and the forfeited deposits are split among
+// the guests of the same round who did check in. The host takes the pot only
+// if nobody checked in. A guest can book one seat per round.
+//
+// Rounds are height ranges: round r runs over [(r-1)*window, r*window). A
+// booking is always for the round after the one that is running, so a guest
+// always has that round's whole window to check in. Check-in is refused
+// before the round starts and after it ends: being at the table early is not
+// attendance.
 //
 // Every (table, round) keeps its coins at its own sub-realm address:
 //
@@ -27,14 +33,19 @@ import (
 	"gno.land/p/nt/avl/v0"
 )
 
-const (
-	// pkgPath is the deployed path: the owner's own address namespace on
-	// onyx-1, which needs no registration. CLI, docs and demo use this path.
-	pkgPath = "gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool"
+// Capture the actual module path once, during package initialization.
+var pkgPath = unsafe.CurrentRealm().PkgPath()
 
-	maxSeats   = 50
-	maxWindow  = 1000000           // blocks; about 38 days at one block per 3.3s
-	maxDeposit = int64(1000000000) // 1000 GNOT per seat
+const (
+	maxOpenTables = 8
+	maxSeats      = 50
+	maxWindow     = 1000000           // blocks; about 38 days at one block per 3.3s
+	maxDeposit    = int64(1000000000) // 1000 GNOT per seat
+
+	// keyWidth pads every AVL key to a fixed width longer than any int64
+	// decimal, so lexicographic order stays numeric order for ids and rounds
+	// of any size.
+	keyWidth = 19
 )
 
 // Table is a recurring reservation offer from one host.
@@ -63,48 +74,57 @@ var (
 	roundIdx  avl.Tree // pad(tableID)/pad(round)/pad(bookingID) -> bookingID
 	occupancy avl.Tree // pad(tableID)/pad(round) -> int
 	closed    avl.Tree // pad(tableID)/pad(round) -> bool
+	cancelled avl.Tree // pad(tableID)/pad(round) -> bool
 	bookedBy  avl.Tree // pad(tableID)/pad(round)/address -> bookingID
 
-	nextTable int
-	nextBook  int
+	hostTables avl.Tree // host address -> open table count
+	nextTable  int
+	nextBook   int
 )
 
 // ---------------------------------------------------------------------------
 // keys and addresses
 
-func pad(n int) string {
-	s := strconv.Itoa(n)
-	for len(s) < 10 {
+func pad(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for len(s) < keyWidth {
 		s = "0" + s
 	}
 	return s
 }
 
 func roundKey(tableID int, round int64) string {
-	return pad(tableID) + "/" + pad(int(round))
+	return pad(int64(tableID)) + "/" + pad(round)
 }
 
 func roundPrefix(tableID int, round int64) string {
 	return roundKey(tableID, round) + "/"
 }
 
+func roundSubpath(tableID int, round int64) string {
+	return "round/" + strconv.Itoa(tableID) + "/" + strconv.FormatInt(round, 10)
+}
+
 // RoundAddress returns the escrow address of one table round. It equals
 // chain.DerivePkgSubAddr(pkgPath, "round/<tableID>/<round>").
 func RoundAddress(tableID int, round int64) address {
-	return chain.DerivePkgSubAddr(pkgPath, "round/"+strconv.Itoa(tableID)+"/"+strconv.FormatInt(round, 10))
+	return chain.DerivePkgSubAddr(pkgPath, roundSubpath(tableID, round))
 }
 
-// CurrentRound is the round a booking made at the current height belongs to:
-// the round that is running now.
+// CurrentRound is the round that is running at the current height.
 func CurrentRound(window int64) int64 {
 	return runtime.ChainHeight()/window + 1
 }
 
-// RoundDeadline is the first height after the check-in window of a round.
-// A booking made anywhere in round r has at least one full window to check in:
-// round r is booked during [r*w, (r+1)*w) and closes at (r+1)*w.
+// RoundStart is the first height of a round: check-in opens here.
+func RoundStart(round int64, window int64) int64 {
+	return (round - 1) * window
+}
+
+// RoundDeadline is the first height after a round: check-in is closed and
+// settlement opens.
 func RoundDeadline(round int64, window int64) int64 {
-	return (round + 1) * window
+	return round * window
 }
 
 // ---------------------------------------------------------------------------
@@ -134,9 +154,15 @@ func OpenTable(cur realm, name string, seats int, deposit int64, window int64) i
 	if window < 1 || window > maxWindow {
 		panic("window must be between 1 and 1000000 blocks")
 	}
+	host := cur.Previous().Address()
+	n, _ := hostTables.Get(host.String()).(int)
+	if n >= maxOpenTables {
+		panic("each host may have at most " + strconv.Itoa(maxOpenTables) + " open tables")
+	}
+	hostTables.Set(host.String(), n+1)
 	nextTable++
-	tables.Set(pad(nextTable), &Table{
-		Host:    cur.Previous().Address(),
+	tables.Set(pad(int64(nextTable)), &Table{
+		Host:    host,
 		Name:    name,
 		Seats:   seats,
 		Deposit: deposit,
@@ -152,7 +178,11 @@ func OpenTable(cur realm, name string, seats int, deposit int64, window int64) i
 	return nextTable
 }
 
-// CloseTable stops new bookings. Bookings already made still settle.
+// CloseTable stops new bookings and cancels the next round. Every booking
+// already made for that round is refunded in the same transaction, so a host
+// cannot strand a guest's deposit by closing the table. A booking in the round
+// that is already running keeps its commitment: the guest checks in or
+// forfeits.
 func CloseTable(cur realm, tableID int) {
 	t := mustTable(tableID)
 	if cur.Previous().Address() != t.Host {
@@ -162,12 +192,46 @@ func CloseTable(cur realm, tableID int) {
 		panic("table is already closed")
 	}
 	t.Open = false
-	chain.Emit("TableClosed", "id", strconv.Itoa(tableID))
+	n := hostTables.Get(t.Host.String()).(int)
+	if n == 1 {
+		hostTables.Remove(t.Host.String())
+	} else {
+		hostTables.Set(t.Host.String(), n-1)
+	}
+
+	round := CurrentRound(t.Window) + 1
+	ids := RoundBookings(tableID, round)
+	for _, id := range ids {
+		b := mustBooking(id)
+		if b.Settled {
+			continue
+		}
+		if b.Deposit > 0 {
+			sendFromRound(cur, tableID, round, b.Guest, b.Deposit)
+		}
+		b.Settled = true
+		bookedBy.Remove(roundPrefix(tableID, round) + b.Guest.String())
+		chain.Emit("BookingRefunded",
+			"id", strconv.Itoa(id),
+			"table", strconv.Itoa(tableID),
+			"round", strconv.FormatInt(round, 10),
+			"guest", b.Guest.String(),
+			"amount", strconv.FormatInt(b.Deposit, 10))
+	}
+	occupancy.Remove(roundKey(tableID, round))
+	if len(ids) > 0 {
+		cancelled.Set(roundKey(tableID, round), true)
+	}
+	chain.Emit("TableClosed",
+		"id", strconv.Itoa(tableID),
+		"cancelled_round", strconv.FormatInt(round, 10),
+		"refunds", strconv.Itoa(len(ids)))
 }
 
 // Book reserves one seat in the next round and takes the deposit.
 //
-// The call must carry exactly the table's deposit, in ugnot.
+// The call must carry exactly the table's deposit, in ugnot. A guest can hold
+// at most one booking per round: the second call aborts.
 func Book(cur realm, tableID int) int {
 	if !cur.Previous().IsUserCall() {
 		panic("only an EOA can book")
@@ -176,10 +240,12 @@ func Book(cur realm, tableID int) int {
 	if !t.Open {
 		panic("table is closed")
 	}
-	if unsafe.OriginSend().AmountOf("ugnot") != t.Deposit {
+	sent := unsafe.OriginSend()
+	if sent.AmountOf("ugnot") != t.Deposit || len(sent) > 1 || (len(sent) == 1 && sent[0].Denom != "ugnot") {
 		panic("send exactly " + strconv.FormatInt(t.Deposit, 10) + "ugnot")
 	}
-	// Book the next round. RoundDeadline gives every booking a full window.
+	// The next round has not started, so its whole window is available for
+	// check-in; see CheckIn for the other half of that guard.
 	round := CurrentRound(t.Window) + 1
 	guest := cur.Previous().Address()
 	guestKey := roundPrefix(tableID, round) + guest.String()
@@ -194,19 +260,19 @@ func Book(cur realm, tableID int) int {
 	occupancy.Set(key, seat+1)
 
 	nextBook++
-	books.Set(pad(nextBook), &Booking{
+	books.Set(pad(int64(nextBook)), &Booking{
 		Table:   tableID,
 		Guest:   guest,
 		Deposit: t.Deposit,
 		Round:   round,
 	})
-	roundIdx.Set(roundPrefix(tableID, round)+pad(nextBook), nextBook)
+	roundIdx.Set(roundPrefix(tableID, round)+pad(int64(nextBook)), nextBook)
 	bookedBy.Set(guestKey, nextBook)
 
 	if t.Deposit > 0 {
 		// Park the deposit at the round's own address so the round's
 		// balance can be audited without trusting realm state.
-		sub := cur.Sub("round/" + strconv.Itoa(tableID) + "/" + strconv.FormatInt(round, 10))
+		sub := cur.Sub(roundSubpath(tableID, round))
 		b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
 		b.SendCoins(cur.Address(), sub.Address(), chain.NewCoins(chain.NewCoin("ugnot", t.Deposit)))
 	}
@@ -219,7 +285,10 @@ func Book(cur realm, tableID int) int {
 	return nextBook
 }
 
-// CheckIn marks the caller's booking as attending, before the round ends.
+// CheckIn marks the caller's booking as attending, during that booking's
+// round only. The round must have started and must not have ended: a guest
+// cannot prove attendance before the event, and a check-in after the round is
+// a no-show.
 func CheckIn(cur realm, bookingID int) {
 	b := mustBooking(bookingID)
 	if b.Settled {
@@ -232,27 +301,39 @@ func CheckIn(cur realm, bookingID int) {
 		panic("already checked in")
 	}
 	t := mustTable(b.Table)
-	if runtime.ChainHeight() >= RoundDeadline(b.Round, t.Window) {
+	h := runtime.ChainHeight()
+	start := RoundStart(b.Round, t.Window)
+	if h < start {
+		panic("round has not started; check-in opens at block " + strconv.FormatInt(start, 10))
+	}
+	if h >= RoundDeadline(b.Round, t.Window) {
 		panic("check-in window is closed")
 	}
 	b.Checked = true
-	chain.Emit("CheckedIn", "id", strconv.Itoa(bookingID), "table", strconv.Itoa(b.Table), "round", strconv.FormatInt(b.Round, 10))
+	chain.Emit("CheckedIn", "id", strconv.Itoa(bookingID), "table", strconv.Itoa(b.Table), "round", strconv.FormatInt(b.Round, 10), "height", strconv.FormatInt(h, 10))
 }
 
 // CloseRound settles one table round. Anyone may call it once the round has
 // ended. Each checked-in guest gets the deposit back plus an equal share of the
-// forfeited deposits; the host gets the pot when nobody checked in.
+// forfeited deposits; the host gets the pot when nobody checked in. A round
+// cancelled by CloseTable is already refunded and cannot be settled again.
 func CloseRound(cur realm, tableID int, round int64) {
 	t := mustTable(tableID)
 	if round < 1 {
 		panic("invalid round")
 	}
-	if runtime.ChainHeight() < RoundDeadline(round, t.Window) {
+	if Cancelled(tableID, round) {
+		panic("round was cancelled when the table closed; deposits were refunded")
+	}
+	if round >= CurrentRound(t.Window) {
 		panic("round is still open")
 	}
 	ck := roundKey(tableID, round)
 	if _, done := closed.Get(ck).(bool); done {
 		panic("round already closed")
+	}
+	if occupancy.Get(ck) == nil {
+		panic("no bookings to settle")
 	}
 	closed.Set(ck, true)
 
@@ -306,7 +387,7 @@ func CloseRound(cur realm, tableID int, round int64) {
 }
 
 func sendFromRound(cur realm, tableID int, round int64, to address, amount int64) {
-	sub := cur.Sub("round/" + strconv.Itoa(tableID) + "/" + strconv.FormatInt(round, 10))
+	sub := cur.Sub(roundSubpath(tableID, round))
 	b := banker.NewBanker(banker.BankerTypeRealmSend, sub)
 	b.SendCoins(sub.Address(), to, chain.NewCoins(chain.NewCoin("ugnot", amount)))
 }
@@ -315,7 +396,7 @@ func sendFromRound(cur realm, tableID int, round int64, to address, amount int64
 // reads
 
 func mustTable(id int) *Table {
-	v := tables.Get(pad(id))
+	v := tables.Get(pad(int64(id)))
 	if v == nil {
 		panic("no such table")
 	}
@@ -323,7 +404,7 @@ func mustTable(id int) *Table {
 }
 
 func mustBooking(id int) *Booking {
-	v := books.Get(pad(id))
+	v := books.Get(pad(int64(id)))
 	if v == nil {
 		panic("no such booking")
 	}
@@ -338,7 +419,7 @@ func BookingCount() int { return books.Size() }
 
 // GetTable returns one table. The bool is false for an unknown id.
 func GetTable(id int) (Table, bool) {
-	v := tables.Get(pad(id))
+	v := tables.Get(pad(int64(id)))
 	if v == nil {
 		return Table{}, false
 	}
@@ -353,7 +434,7 @@ func TableDeposit(id int) int64 { return mustTable(id).Deposit }
 
 // GetBooking returns one booking. The bool is false for an unknown id.
 func GetBooking(id int) (Booking, bool) {
-	v := books.Get(pad(id))
+	v := books.Get(pad(int64(id)))
 	if v == nil {
 		return Booking{}, false
 	}
@@ -367,7 +448,8 @@ func EscrowBalance(tableID int, round int64) int64 {
 	return banker.NewReadonlyBanker().GetCoin(RoundAddress(tableID, round), "ugnot")
 }
 
-// RoundBookings lists the booking ids of one table round.
+// RoundBookings lists the booking ids of one table round, settled ones
+// included: settlement keeps the row for audit.
 func RoundBookings(tableID int, round int64) []int {
 	prefix := roundPrefix(tableID, round)
 	out := []int{}
@@ -376,4 +458,11 @@ func RoundBookings(tableID int, round int64) []int {
 		return false
 	})
 	return out
+}
+
+// Cancelled reports whether CloseTable cancelled this round and refunded its
+// bookings.
+func Cancelled(tableID int, round int64) bool {
+	_, ok := cancelled.Get(roundKey(tableID, round)).(bool)
+	return ok
 }

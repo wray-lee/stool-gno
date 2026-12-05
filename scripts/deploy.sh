@@ -1,31 +1,17 @@
 #!/usr/bin/env bash
-# Deploys the Stool realm to a Gno.land testnet.
-#
-#   GENESIS_FILE=... KEY=... ./scripts/deploy.sh
-#
-# The realm uses its owner's address namespace on onyx-1, which needs no
-# registration. Onyx and mainnet run the "inert"
-# submission policy: the transaction parks the package and an approver enables
-# it a few blocks later, so a successful deploy is not a live realm yet.
-#
-# Never commit a key or a mnemonic. This script reads the key name and a
-# password on stdin; it writes nothing to disk.
+# Broadcast only with a funded signer that owns the manifest namespace.
 set -euo pipefail
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GNOKEY="${GNOKEY:-gnokey}"
-: "${KEY:?set KEY to a gnokey key name funded on the target chain}"
+: "${KEY:?set KEY to the funded owner key name}"
 RPC="${RPC:-https://rpc.onyx.testnets.gno.land:443}"
 CHAINID="${CHAINID:-onyx-1}"
-PKGPATH="${PKGPATH:-gno.land/r/g15f7sdzduxh5umchk433z275xz8gnw8lqmsa4te/stool}"
-
-echo "deploying $ROOT/r/stool to $PKGPATH on $CHAINID via $RPC"
-echo "the package is parked first if the chain runs the inert policy; check vm/qpkgmeta_json after."
-
-"$GNOKEY" maketx addpkg \
-  -pkgpath "$PKGPATH" \
-  -pkgdir "$ROOT/r/stool" \
-  -gas-fee 1000000ugnot -gas-wanted 200000000 \
-  -max-deposit 500000000ugnot \
-  -broadcast -remote "$RPC" -chainid "$CHAINID" -insecure-password-stdin \
-  "$KEY"
+REALM=$(sed -n 's/^module = "\([^"]*\)"$/\1/p' "$ROOT/r/stool/gnomod.toml")
+: "${REALM:?missing module in r/stool/gnomod.toml}"
+owner=${REALM#gno.land/r/}; owner=${owner%%/*}
+signer=$("$GNOKEY" list | awk -v key="$KEY" '$2==key {print $6}')
+[[ $signer == "$owner" ]] || { echo "key must own the namespace $owner" >&2; exit 1; }
+echo "Deploying $REALM to $CHAINID. Verify live status with vm/qpkgmeta_json after broadcast."
+"$GNOKEY" maketx addpkg -pkgpath "$REALM" -pkgdir "$ROOT/r/stool" \
+  -gas-fee 1000000ugnot -gas-wanted 200000000 -max-deposit 500000000ugnot \
+  -broadcast -remote "$RPC" -chainid "$CHAINID" "$KEY"

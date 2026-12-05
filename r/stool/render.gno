@@ -1,6 +1,7 @@
 package stool
 
 import (
+	"chain/runtime"
 	"strconv"
 	"strings"
 
@@ -10,42 +11,47 @@ import (
 // webPath is the gnoweb path of this realm, the part after /r/.
 var webPath = strings.TrimPrefix(pkgPath, "gno.land/r/")
 
+// maxListed caps the number of tables visited by the board.
+const maxListed = 50
+
 // Render shows the board. "/t/<id>" is one table, "/b/<id>" one booking,
 // "/round/<table>/<round>" one round's escrow; anything else is the board.
 func Render(path string) string {
 	path, _, _ = strings.Cut(path, "?")
 	switch {
+	case strings.HasPrefix(path, "book/"):
+		return renderBook(path[len("book/"):])
 	case strings.HasPrefix(path, "t/"):
 		return renderTable(path[len("t/"):])
 	case strings.HasPrefix(path, "b/"):
 		return renderBooking(path[len("b/"):])
 	case strings.HasPrefix(path, "round/"):
-		return renderRound(path[len("round/"):])
+		return renderRound(path[len("round/"):], false)
+	case strings.HasPrefix(path, "clock/"):
+		return renderRound(path[len("clock/"):], true)
 	}
 	return renderHome()
 }
 
 func renderHome() string {
 	var b strings.Builder
-	b.WriteString("# Stool\n\n")
-	b.WriteString("A reservation board with a no-show deposit for the tavern's back room, and for\n")
-	b.WriteString("anything else that needs a headcount. A host opens a table and sets a deposit per\n")
-	b.WriteString("seat. A guest books a seat in the next round and pays it. Check in before the\n")
-	b.WriteString("round ends and the deposit comes back; do not, and it is split among the guests\n")
-	b.WriteString("who did. Each round's coins sit at their own derived address, so anyone can\n")
-	b.WriteString("audit a round without trusting this page.\n\n")
-	b.WriteString("Read the source before you send coins: `stool.gno` and `render.gno`.\n\n")
-
+	b.WriteString("# Stool Tavern\n\nFind a seat for the next sitting. Book with a deposit, then check in during your round. At settlement, guests who checked in share the no-show deposits. If every seat is a no-show, the host takes the pot.\n\n")
 	b.WriteString("## Open tables\n\n")
-	if tables.Size() == 0 {
-		b.WriteString("No tables yet. Be the first host.\n")
+	start := nextTable - maxListed + 1
+	if start < 1 {
+		start = 1
 	}
-	b.WriteString("| # | Table | Host | Seats left | Deposit | Round |\n")
-	b.WriteString("|---|---|---|---:|---:|---|\n")
-	tables.Iterate("", "", func(key string, value any) bool {
+	if start > 1 {
+		b.WriteString("Board shows the newest " + strconv.Itoa(maxListed) + " tables. Older table links still work.\n\n")
+	}
+	open := 0
+	tables.ReverseIterate(pad(int64(start)), "", func(key string, value any) bool {
 		t := value.(*Table)
 		if !t.Open {
 			return false
+		}
+		if open == 0 {
+			b.WriteString("| # | Table | Seats | Deposit | Next round |\n|---|---|---|---:|---|\n")
 		}
 		id := keyInt(key)
 		round := CurrentRound(t.Window) + 1
@@ -55,14 +61,48 @@ func renderHome() string {
 		}
 		b.WriteString("| " + strconv.Itoa(id) +
 			" | [" + sanitize.TableCell(t.Name) + "](/r/" + webPath + ":t/" + strconv.Itoa(id) + ")" +
-			" | " + shortAddr(t.Host) +
 			" | " + strconv.Itoa(left) + "/" + strconv.Itoa(t.Seats) +
 			" | " + gnot(t.Deposit) +
-			" | " + strconv.FormatInt(round, 10) + ", ends at " + strconv.FormatInt(RoundDeadline(round, t.Window), 10) +
+			" | " + strconv.FormatInt(round, 10) + ", check-in closes at block " + strconv.FormatInt(RoundDeadline(round, t.Window), 10) +
 			" |\n")
+		open++
 		return false
 	})
-	b.WriteString("\nA form only prefills a transaction; your wallet still shows what you sign.\n")
+	if open == 0 {
+		b.WriteString("No open tables on this board.\n")
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## Closed tables\n\n")
+	closedN := 0
+	tables.ReverseIterate(pad(int64(start)), "", func(key string, value any) bool {
+		t := value.(*Table)
+		if t.Open {
+			return false
+		}
+		if closedN == 0 {
+			b.WriteString("| # | Table | Host |\n|---|---|---|\n")
+		}
+		id := keyInt(key)
+		b.WriteString("| " + strconv.Itoa(id) +
+			" | [" + sanitize.TableCell(t.Name) + "](/r/" + webPath + ":t/" + strconv.Itoa(id) + ")" +
+			" | " + shortAddr(t.Host) + " |\n")
+		closedN++
+		return false
+	})
+	if closedN == 0 {
+		b.WriteString("No closed tables on this board.\n")
+	}
+	b.WriteString("## Open a table\n\n")
+	b.WriteString("<gno-form exec=\"OpenTable\">\n")
+	b.WriteString("  <gno-input name=\"name\" type=\"text\" placeholder=\"Table name\" required=\"true\" />\n")
+	b.WriteString("  <gno-input name=\"seats\" type=\"number\" value=\"4\" required=\"true\" />\n")
+	b.WriteString("  <gno-input name=\"deposit\" type=\"number\" value=\"2000000\" required=\"true\" />\n")
+	b.WriteString("  <gno-input name=\"window\" type=\"number\" value=\"12\" required=\"true\" />\n")
+	b.WriteString("</gno-form>\n\n")
+	b.WriteString("Seats 1-50, deposit in ugnot per seat, round length in blocks. The form builds\n")
+	b.WriteString("the gnokey command; copy it and sign it with your key.\n\n")
+
 	return b.String()
 }
 
@@ -71,56 +111,124 @@ func renderTable(raw string) string {
 	if err != nil {
 		return "404: bad table id\n"
 	}
-	v := tables.Get(pad(id))
-	if v == nil {
+	t, ok := GetTable(id)
+	if !ok {
 		return "404: no such table\n"
 	}
-	t := v.(*Table)
-	round := CurrentRound(t.Window) + 1
-	left := t.Seats - occupancyAt(id, round)
-
+	idText := strconv.Itoa(id)
+	height := runtime.ChainHeight()
+	running := CurrentRound(t.Window)
+	upcoming := running + 1
 	var b strings.Builder
 	b.WriteString("# " + sanitize.InlineText(t.Name) + "\n\n")
-	b.WriteString("| | |\n|---|---|\n")
-	b.WriteString("| Host | " + shortAddr(t.Host) + " |\n")
-	b.WriteString("| Status | " + map[bool]string{true: "open", false: "closed"}[t.Open] + " |\n")
-	b.WriteString("| Taking bookings for round | " + strconv.FormatInt(round, 10) + ", check-in closes at block " + strconv.FormatInt(RoundDeadline(round, t.Window), 10) + " |\n")
-	b.WriteString("| Round running now | " + strconv.FormatInt(round-1, 10) + " |\n")
-	b.WriteString("| Seats left | " + strconv.Itoa(left) + " of " + strconv.Itoa(t.Seats) + " |\n")
-	b.WriteString("| Deposit | " + gnot(t.Deposit) + " per seat |\n")
-	b.WriteString("| Escrow address | `" + RoundAddress(id, round).String() + "` |\n")
-	b.WriteString("| Escrow balance | " + gnot(EscrowBalance(id, round)) + " |\n\n")
-
 	if t.Open {
-		b.WriteString("## Book a seat\n\n")
-		b.WriteString("<gno-form exec=\"Book\">\n")
-		b.WriteString("  <gno-input name=\"tableID\" type=\"number\" value=\"" + strconv.Itoa(id) + "\" readonly=\"true\" />\n")
-		b.WriteString("</gno-form>\n\n")
-		b.WriteString("The call must carry exactly " + gnot(t.Deposit) + " as the transaction send.\n")
-		b.WriteString("With gnokey: `gnokey maketx call -pkgpath " + pkgPath + " -func Book -args " + strconv.Itoa(id) +
-			" -send " + strconv.FormatInt(t.Deposit, 10) + "ugnot ...`.\n\n")
+		left := t.Seats - occupancyAt(id, upcoming)
+		start := RoundStart(upcoming, t.Window)
+		deadline := RoundDeadline(upcoming, t.Window)
+		b.WriteString("<gno-frame>\n\n")
+		b.WriteString("## Next sitting: round " + strconv.FormatInt(upcoming, 10) + "\n\n")
+		b.WriteString("**" + strconv.Itoa(left) + " of " + strconv.Itoa(t.Seats) + " stools free** · " + gnot(t.Deposit) + " per seat\n\n")
+		b.WriteString(seatMap(t.Seats, t.Seats-left))
+		b.WriteString("Booking closes in **" + blockCount(start-height) + "**. Check in from block " + strconv.FormatInt(start, 10) + " through " + strconv.FormatInt(deadline-1, 10) + ".\n\n")
+		if left > 0 {
+			b.WriteString("<gno-button href=\"/r/" + webPath + ":book/" + idText + "\" label=\"Reserve a stool for " + gnot(t.Deposit) + "\" />\n\n")
+		}
+		b.WriteString("</gno-frame>\n\n")
+		b.WriteString("## Guest list for round " + strconv.FormatInt(upcoming, 10) + "\n\n")
+		b.WriteString(renderRoundRows(id, upcoming))
+		b.WriteString("\n**Escrow address** " + inlineCode(RoundAddress(id, upcoming).String()) + "\n\n")
+		b.WriteString("**Escrow balance** " + gnot(EscrowBalance(id, upcoming)) + " · [View round](/r/" + webPath + ":" + roundSubpath(id, upcoming) + ")\n\n")
+	} else {
+		b.WriteString("This table is closed. Check your booking receipt for a refund or settlement.\n\n")
+	}
+	if occupancyAt(id, running) > 0 {
+		b.WriteString("## Round " + strconv.FormatInt(running, 10) + " is checking in\n\n")
+		b.WriteString("Check-in closes in **" + blockCount(RoundDeadline(running, t.Window)-height) + "**. [Refresh round](/r/" + webPath + ":" + roundSubpath(id, running) + ") to read the current block.\n\n")
+		b.WriteString(renderRoundRows(id, running))
+		b.WriteString("\n")
 	}
 
-	b.WriteString("## Round " + strconv.FormatInt(round, 10) + " (taking bookings)\n\n")
-	b.WriteString(renderRoundRows(id, round))
-	if round-1 >= 1 {
-		b.WriteString("\n## Round " + strconv.FormatInt(round-1, 10) + " (running)\n\n")
-		b.WriteString(renderRoundRows(id, round-1))
-	}
-
-	b.WriteString("\n## Earlier rounds\n\n")
+	b.WriteString("## Earlier rounds\n\n")
 	shown := 0
-	for r := round - 2; r >= 1 && shown < 6; r-- {
-		if !closedAt(id, r) {
+	for r := running - 1; r >= 1 && running-r <= 12; r-- {
+		if len(RoundBookings(id, r)) == 0 {
 			continue
 		}
-		b.WriteString("- [round " + strconv.FormatInt(r, 10) + "](/r/" + webPath + ":round/" + strconv.Itoa(id) + "/" + strconv.FormatInt(r, 10) + ")\n")
+		label := "ready to settle"
+		if Cancelled(id, r) {
+			label = "cancelled, deposits refunded"
+		} else if closedAt(id, r) {
+			label = "settled"
+		}
+		b.WriteString("- [Round " + strconv.FormatInt(r, 10) + " (" + label + ")](/r/" + webPath + ":" + roundSubpath(id, r) + ")\n")
 		shown++
 	}
 	if shown == 0 {
-		b.WriteString("No settled rounds yet.\n")
+		b.WriteString("Find earlier rounds from their booking receipts.\n")
+	}
+
+	b.WriteString("\nHost " + shortAddr(t.Host) + " · " + blockCount(t.Window) + " per round.\n\n")
+	if t.Open {
+		b.WriteString("<gno-details summary=\"Close the table (host only)\">\n\n")
+		b.WriteString("Closing refunds bookings for the next round. The running round settles as usual.\n\n")
+		b.WriteString("<gno-form exec=\"CloseTable\">\n")
+		b.WriteString("  <gno-input name=\"tableID\" type=\"number\" value=\"" + idText + "\" readonly=\"true\" />\n")
+		b.WriteString("</gno-form>\n\n</gno-details>\n")
 	}
 	return b.String()
+}
+
+func seatMap(seats, reserved int) string {
+	const perBench = 8
+	var b strings.Builder
+	b.WriteString("```\n")
+	for i := 0; i < seats; {
+		b.WriteString("  ")
+		for end := i + perBench; i < end && i < seats; i++ {
+			if i < reserved {
+				b.WriteString("● ")
+			} else {
+				b.WriteString("○ ")
+			}
+		}
+		b.WriteByte('\n')
+		if (i-1)/perBench%2 == 0 {
+			b.WriteString("+-----------------+\n|                 |\n+-----------------+\n")
+		}
+	}
+	b.WriteString("```\nReserved stools are filled in. Open stools are outlined.\n\n")
+	return b.String()
+}
+
+func blockCount(n int64) string {
+	if n == 1 {
+		return "1 block"
+	}
+	return strconv.FormatInt(n, 10) + " blocks"
+}
+
+func renderBook(raw string) string {
+	id, err := strconv.Atoi(raw)
+	t, ok := GetTable(id)
+	if err != nil || !ok {
+		return "404: no such table\n"
+	}
+	if !t.Open || occupancyAt(id, CurrentRound(t.Window)+1) >= t.Seats {
+		return "No stools available for the next round.\n"
+	}
+	send := ""
+	if t.Deposit > 0 {
+		send = "  -send \"" + strconv.FormatInt(t.Deposit, 10) + "ugnot\" \\\n"
+	}
+	return "# Reserve a stool at " + sanitize.InlineText(t.Name) + "\n\n" +
+		"Deposit: **" + gnot(t.Deposit) + "**. One booking per guest per round. The transaction books the next sitting at the height it lands.\n\n" +
+		"Set `KEY`, `RPC` and `CHAIN_ID` for your node, then sign with your local key.\n\n" +
+		"```sh\ngnokey maketx call \\\n" +
+		"  -pkgpath \"" + pkgPath + "\" \\\n" +
+		"  -func Book -args " + strconv.Itoa(id) + " \\\n" + send +
+		"  -gas-fee 2000000ugnot \\\n  -gas-wanted 30000000 \\\n" +
+		"  -remote \"${RPC:?}\" \\\n  -chainid \"${CHAIN_ID:?}\" \\\n  -broadcast \"${KEY:?}\"\n```\n\n" +
+		"[Back to the table](/r/" + webPath + ":t/" + strconv.Itoa(id) + ")\n"
 }
 
 func renderRoundRows(tableID int, round int64) string {
@@ -130,15 +238,12 @@ func renderRoundRows(tableID int, round int64) string {
 		b.WriteString("Nobody has booked this round yet.\n")
 		return b.String()
 	}
-	b.WriteString("| Booking | Guest | Deposit | Checked in |\n|---|---|---:|---|\n")
+	result := roundResultFor(tableID, round)
+	b.WriteString("| Booking | Guest | Deposit | Status |\n|---|---|---:|---|\n")
 	for _, id := range ids {
 		bk := mustBooking(id)
-		who := shortAddr(bk.Guest)
-		if bk.Settled {
-			who = "settled"
-		}
-		b.WriteString("| [#" + strconv.Itoa(id) + "](/r/" + webPath + ":b/" + strconv.Itoa(id) + ") | " + who +
-			" | " + gnot(bk.Deposit) + " | " + map[bool]string{true: "yes", false: "no"}[bk.Checked] + " |\n")
+		b.WriteString("| [#" + strconv.Itoa(id) + "](/r/" + webPath + ":b/" + strconv.Itoa(id) + ") | " + shortAddr(bk.Guest) +
+			" | " + gnot(bk.Deposit) + " | " + result.bookingStatus(id, bk) + " |\n")
 	}
 	return b.String()
 }
@@ -148,30 +253,45 @@ func renderBooking(raw string) string {
 	if err != nil {
 		return "404: bad booking id\n"
 	}
-	v := books.Get(pad(id))
+	v := books.Get(pad(int64(id)))
 	if v == nil {
 		return "404: no such booking\n"
 	}
 	bk := v.(*Booking)
 	t := mustTable(bk.Table)
+	roundLink := "/r/" + webPath + ":" + roundSubpath(bk.Table, bk.Round)
+	start := RoundStart(bk.Round, t.Window)
+	deadline := RoundDeadline(bk.Round, t.Window)
+
 	var b strings.Builder
 	b.WriteString("# Booking #" + strconv.Itoa(id) + "\n\n")
 	b.WriteString("| | |\n|---|---|\n")
 	b.WriteString("| Table | [" + sanitize.TableCell(t.Name) + "](/r/" + webPath + ":t/" + strconv.Itoa(bk.Table) + ") |\n")
-	b.WriteString("| Round | " + strconv.FormatInt(bk.Round, 10) + ", ends at block " + strconv.FormatInt(RoundDeadline(bk.Round, t.Window), 10) + " |\n")
+	b.WriteString("| Guest | " + shortAddr(bk.Guest) + " |\n")
+	b.WriteString("| Round | [" + strconv.FormatInt(bk.Round, 10) + "](" + roundLink + "), check-in blocks " + strconv.FormatInt(start, 10) + " to " + strconv.FormatInt(deadline-1, 10) + " |\n")
 	b.WriteString("| Deposit | " + gnot(bk.Deposit) + " |\n")
-	b.WriteString("| Checked in | " + map[bool]string{true: "yes", false: "no"}[bk.Checked] + " |\n")
-	b.WriteString("| Settled | " + map[bool]string{true: "yes", false: "no"}[bk.Settled] + " |\n")
-	if !bk.Checked && !bk.Settled {
-		b.WriteString("\n## Check in\n\n")
-		b.WriteString("<gno-form exec=\"CheckIn\">\n")
-		b.WriteString("  <gno-input name=\"bookingID\" type=\"number\" value=\"" + strconv.Itoa(id) + "\" readonly=\"true\" />\n")
-		b.WriteString("</gno-form>\n")
+	b.WriteString("| Status | " + roundResultFor(bk.Table, bk.Round).bookingStatus(id, bk) + " |\n\n")
+
+	if !bk.Settled {
+		h := runtime.ChainHeight()
+		switch {
+		case h >= deadline:
+			b.WriteString("Check-in closed at block " + strconv.FormatInt(deadline, 10) + ". [Settle this round](" + roundLink + ") to release its escrow.\n")
+		case bk.Checked:
+			b.WriteString("You're checked in. Settlement opens at block " + strconv.FormatInt(deadline, 10) + ".\n")
+		case h < start:
+			b.WriteString("Check-in opens at block " + strconv.FormatInt(start, 10) + ".\n")
+		default:
+			b.WriteString("## Check in\n\nCheck-in closes in **" + blockCount(deadline-h) + "**. Refresh for the latest height.\n\n")
+			b.WriteString("<gno-form exec=\"CheckIn\">\n")
+			b.WriteString("  <gno-input name=\"bookingID\" type=\"number\" value=\"" + strconv.Itoa(id) + "\" readonly=\"true\" />\n")
+			b.WriteString("</gno-form>\n")
+		}
 	}
 	return b.String()
 }
 
-func renderRound(raw string) string {
+func renderRound(raw string, clockOnly bool) string {
 	parts := strings.Split(raw, "/")
 	if len(parts) != 2 {
 		return "404: expected round/<table>/<round>\n"
@@ -181,25 +301,119 @@ func renderRound(raw string) string {
 	if err1 != nil || err2 != nil || round < 1 {
 		return "404: bad round\n"
 	}
-	v := tables.Get(pad(id))
+	v := tables.Get(pad(int64(id)))
 	if v == nil {
 		return "404: no such table\n"
 	}
 	t := v.(*Table)
+	if round > CurrentRound(t.Window)+1 {
+		return "404: this round is not taking bookings yet\n"
+	}
+	h := runtime.ChainHeight()
+	start := RoundStart(round, t.Window)
+	deadline := RoundDeadline(round, t.Window)
+	done := closedAt(id, round)
+	cancelled := Cancelled(id, round)
+	var status string
+	switch {
+	case cancelled:
+		status = "Cancelled. Deposits refunded."
+	case done:
+		status = "Settled"
+	case h >= deadline:
+		status = "Check-in closed at block " + strconv.FormatInt(deadline, 10)
+	case h >= start:
+		status = "Check-in closes in " + blockCount(deadline-h)
+	default:
+		status = "Check-in opens in " + blockCount(start-h)
+	}
+	if clockOnly {
+		return status
+	}
 	addr := RoundAddress(id, round)
 	bal := EscrowBalance(id, round)
+	result := roundResultFor(id, round)
 
 	var b strings.Builder
 	b.WriteString("# Round " + strconv.FormatInt(round, 10) + " of " + sanitize.InlineText(t.Name) + "\n\n")
 	b.WriteString("| | |\n|---|---|\n")
-	b.WriteString("| Ended at block | " + strconv.FormatInt(RoundDeadline(round, t.Window), 10) + " |\n")
-	b.WriteString("| Escrow address | `" + addr.String() + "` |\n")
+	b.WriteString("| Table | [" + sanitize.TableCell(t.Name) + "](/r/" + webPath + ":t/" + strconv.Itoa(id) + ") |\n")
+	b.WriteString("| Window | blocks " + strconv.FormatInt(start, 10) + " through " + strconv.FormatInt(deadline-1, 10) + " |\n")
+	b.WriteString("| Status | " + status + " |\n")
+	b.WriteString("| Escrow address | " + inlineCode(addr.String()) + " |\n")
 	b.WriteString("| Escrow balance | " + gnot(bal) + " |\n")
-	b.WriteString("| Closed | " + map[bool]string{true: "yes", false: "no"}[closedAt(id, round)] + " |\n\n")
-	b.WriteString("The escrow address is `chain.DerivePkgSubAddr(\"" + pkgPath + "\", \"round/" + strconv.Itoa(id) + "/" + strconv.FormatInt(round, 10) + "\")`.\n")
+	b.WriteString("| Checked in | " + strconv.Itoa(result.winners) + " |\n")
+	if result.ended && !result.cancelled {
+		b.WriteString("| Forfeited pot | " + gnot(result.pot) + " |\n")
+	}
+	if done && result.winners == 0 {
+		b.WriteString("| Host payout | " + gnot(result.pot) + " |\n")
+	}
+	b.WriteString("\nFor the live countdown, run " + inlineCode("stoolctl live -id "+strconv.Itoa(id)+" -round "+strconv.FormatInt(round, 10)) + " with this node’s RPC.\n")
+	b.WriteString("\nThe escrow address is " + inlineCode("chain.DerivePkgSubAddr(\""+pkgPath+"\", \""+roundSubpath(id, round)+"\")") + ".\n")
 	b.WriteString("Anyone can compute it and read its balance; it is not a number the realm reports about itself.\n\n")
 	b.WriteString(renderRoundRows(id, round))
+
+	if result.ended && !result.cancelled && !done && len(RoundBookings(id, round)) > 0 {
+		b.WriteString("\n## Settle this round\n\nAnyone can release the escrow. Guests who checked in get their deposits back and share the forfeited pot. If nobody checked in, the host receives the pot.\n\n")
+		b.WriteString("<gno-form exec=\"CloseRound\">\n")
+		b.WriteString("  <gno-input name=\"tableID\" type=\"number\" value=\"" + strconv.Itoa(id) + "\" readonly=\"true\" />\n")
+		b.WriteString("  <gno-input name=\"round\" type=\"number\" value=\"" + strconv.FormatInt(round, 10) + "\" readonly=\"true\" />\n")
+		b.WriteString("</gno-form>\n")
+	}
 	return b.String()
+}
+
+type roundResult struct {
+	cancelled bool
+	ended     bool
+	winners   int
+	pot       int64
+	first     int
+}
+
+func roundResultFor(tableID int, round int64) roundResult {
+	t := mustTable(tableID)
+	r := roundResult{
+		cancelled: Cancelled(tableID, round),
+		ended:     round < CurrentRound(t.Window),
+	}
+	if r.cancelled {
+		return r
+	}
+	for _, id := range RoundBookings(tableID, round) {
+		b := mustBooking(id)
+		if b.Checked {
+			if r.winners == 0 {
+				r.first = id
+			}
+			r.winners++
+		} else {
+			r.pot += b.Deposit
+		}
+	}
+	return r
+}
+
+func (r roundResult) bookingStatus(id int, b *Booking) string {
+	switch {
+	case r.cancelled:
+		return "refunded " + gnot(b.Deposit)
+	case b.Settled && b.Checked:
+		payout := b.Deposit + r.pot/int64(r.winners)
+		if id == r.first {
+			payout += r.pot % int64(r.winners)
+		}
+		return "won " + gnot(payout)
+	case b.Settled:
+		return "forfeited"
+	case b.Checked:
+		return "checked in"
+	case r.ended:
+		return "no-show, awaiting settlement"
+	default:
+		return "reserved"
+	}
 }
 
 func closedAt(tableID int, round int64) bool {
@@ -220,15 +434,16 @@ func keyInt(key string) int {
 func shortAddr(a address) string {
 	s := a.String()
 	if len(s) <= 12 {
-		return "`" + s + "`"
+		return inlineCode(s)
 	}
-	return "`" + s[:6] + "…" + s[len(s)-4:] + "`"
+	return inlineCode(s[:6] + "…" + s[len(s)-4:])
+}
+
+func inlineCode(s string) string {
+	return "`" + s + "`"
 }
 
 func gnot(ugnot int64) string {
-	if ugnot == 0 {
-		return "0"
-	}
 	whole := ugnot / 1000000
 	frac := ugnot % 1000000
 	if frac == 0 {

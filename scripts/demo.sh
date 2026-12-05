@@ -1,98 +1,86 @@
 #!/usr/bin/env bash
-# End-to-end demo of the Stool realm on a local gnodev node.
-#
-#   ./scripts/demo.sh
-#
-# Needs gnodev, gnokey and stoolctl on PATH, or set GNODEV, GNOKEY, STOOLCTL.
-# The script starts its own node on 127.0.0.1:26657, plays a host and two
-# guests, and shuts the node down. Nothing here touches a remote chain.
+# A private local chain. Heights advance on transactions, not a wall clock.
 set -euo pipefail
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GNODEV="${GNODEV:-gnodev}"
 GNOKEY="${GNOKEY:-gnokey}"
-STOOLCTL="${STOOLCTL:-stoolctl}"
+STOOLCTL="${STOOLCTL:-$ROOT/bin/stoolctl}"
+: "${GNOROOT:?set GNOROOT to the full Gno checkout as described in README.md}"
+[[ -d "$GNOROOT/gnovm/stdlibs" && -d "$GNOROOT/examples" ]] || { echo "GNOROOT must contain gnovm/stdlibs and examples" >&2; exit 1; }
+for bin in "$GNODEV" "$GNOKEY" "$STOOLCTL"; do command -v "$bin" >/dev/null || { echo "missing $bin (see README.md)" >&2; exit 1; }; done
+REALM=$(sed -n 's/^module = "\([^"]*\)"$/\1/p' "$ROOT/r/stool/gnomod.toml")
+: "${REALM:?missing module in r/stool/gnomod.toml}"
 RPC=http://127.0.0.1:26657
-TX="-chainid dev -remote $RPC"
-# One source of truth: the realm declares its deployed path.
-REALM=$(sed -n 's/^[[:space:]]*pkgPath = "\([^"]*\)".*/\1/p' "$ROOT/r/stool/stool.gno" | head -1)
-[ -n "$REALM" ] || { echo "cannot read pkgPath from stool.gno"; exit 1; }
 WINDOW=12
-
-export GNOROOT="${GNOROOT:-$(go env GOMODCACHE)/github.com/gnolang/gno@$(go version -m "$GNODEV" | awk '$1=="mod"{print $3}')}"
-KEYHOME="${KEYHOME:-$ROOT/.demo-gnokey}"
-export HOME="$KEYHOME"
-
-command -v "$GNODEV" >/dev/null || { echo "gnodev not on PATH"; exit 1; }
-command -v "$GNOKEY" >/dev/null || { echo "gnokey not on PATH"; exit 1; }
-command -v "$STOOLCTL" >/dev/null || { echo "stoolctl not on PATH (go build -o bin/stoolctl ./cmd/stoolctl)"; exit 1; }
-
-# Three throwaway keys for the demo. They are test mnemonics, not secrets.
-addkey() {
-  name=$1
-  mnemonic=$2
-  if printf '\n' | "$GNOKEY" list 2>/dev/null | grep -q "^[0-9]*\. $name "; then return; fi
-  printf '%s\n\n' "$mnemonic" | "$GNOKEY" add -recover -insecure-password-stdin -force "$name" >/dev/null 2>&1
-}
+WORK=$(mktemp -d)
+NODE=''
+cleanup() { if [[ -n "$NODE" ]]; then kill "$NODE" 2>/dev/null || :; wait "$NODE" 2>/dev/null || :; fi; rm -rf "$WORK"; }
+trap cleanup EXIT
+export STOOL_DEMO_GNOKEY="$GNOKEY" STOOL_DEMO_KEY_DIR="$WORK/keys"
+mkdir -p "$STOOL_DEMO_KEY_DIR"
+cat > "$WORK/gnokey" <<'KEYWRAPPER'
+#!/usr/bin/env bash
+exec "$STOOL_DEMO_GNOKEY" -home "$STOOL_DEMO_KEY_DIR" "$@"
+KEYWRAPPER
+chmod +x "$WORK/gnokey"
+GNOKEY="$WORK/gnokey"
+addkey() { printf '%s\n\n' "$2" | "$GNOKEY" add -recover -insecure-password-stdin "$1" >/dev/null 2>&1; }
 addkey host  "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title"
 addkey guest "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless"
 addkey late  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
-LOG=$(mktemp)
-"$GNODEV" local "$ROOT" --no-watch --interactive=false --node-rpc-listener 127.0.0.1:26657 \
-  --no-replay -empty-blocks >"$LOG" 2>&1 &
+"$GNODEV" local "$ROOT/r/stool" --no-watch --interactive=false --node-rpc-listener 127.0.0.1:26657 --web-listener 127.0.0.1:8888 --no-replay --empty-blocks=false --home "$STOOL_DEMO_KEY_DIR" >"$WORK/node.log" 2>&1 &
 NODE=$!
-trap 'kill $NODE 2>/dev/null || true; wait $NODE 2>/dev/null || true; rm -f "$LOG"' EXIT
-
-for _ in $(seq 1 60); do
-  grep -q "node is ready" "$LOG" 2>/dev/null && break
-  sleep 1
-done
-grep -q "node is ready" "$LOG" || { echo "node failed to start:"; cat "$LOG"; exit 1; }
-
-step() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
-S="$STOOLCTL -remote $RPC -gnokey $GNOKEY"
-
-step "Host opens a 3-seat table, 2 GNOT a seat, 12-block rounds"
-$S open $TX -key host -name "Back room" -seats 3 -deposit 2000000 -window $WINDOW
-
-step "Two guests book a seat (the CLI reads the deposit from chain state)"
-# A round boundary between the two transactions would split the bookings.
-# Retry the second one until both receipts report round 2.
-$S book $TX -key guest -id 1
-for _ in $(seq 1 30); do
-  $S book $TX -key late -id 1 && break
-  sleep 1
-done
-for id in 1 2; do
-  r=$("$GNOKEY" query vm/qeval -data "$REALM.BookingRound($id)" -remote $RPC 2>/dev/null | sed -n 's/^data: (\([0-9]*\) int64)/\1/p')
-  [ "$r" = 2 ] || { echo "booking $id landed in round $r, want 2"; exit 1; }
-done
-
-step "Where the money is: each round has its own derived escrow address"
-ROUND=$("$GNOKEY" query vm/qeval -data "$REALM.CurrentRound($WINDOW)" -remote $RPC 2>/dev/null | sed -n 's/^data: (\([0-9]*\) int64)/\1/p')
-BAL=$("$STOOLCTL" -remote $RPC escrow -id 1 -round 2 | sed -n 's/^balance //p')
-[ "$BAL" = "4,000,000 ugnot" ] || { echo "escrow before settlement: $BAL"; exit 1; }
-$S escrow -id 1 -round 2
-
-step "One guest checks in; the other never does"
-$S checkin $TX -key guest -id 1
-
-step "Table page"
-$S table -id 1 | sed -n '1,14p'
-
-step "Wait for the round to end"
-while :; do
-  now=$("$GNOKEY" query vm/qeval -data "$REALM.CurrentRound($WINDOW)" -remote $RPC 2>/dev/null | sed -n 's/^data: (\([0-9]*\) int64)/\1/p')
-  [ "$now" -gt 3 ] && break
-  sleep 1
-done
-
-step "Anyone closes the round. The deposit returns to the guest who came; the no-show's deposit is their penalty."
-$S close $TX -key late -id 1 -round 2
-BAL=$("$STOOLCTL" -remote $RPC escrow -id 1 -round 2 | sed -n 's/^balance //p')
-[ "$BAL" = "0 ugnot" ] || { echo "escrow after settlement: $BAL"; exit 1; }
-$S escrow -id 1 -round 2
-
-step "Receipts"
-for i in 1 2; do $S receipt -id $i | sed -n '1,8p'; echo; done
+for ((i=0; i<90; i++)); do grep -q 'node is ready' "$WORK/node.log" && break; kill -0 "$NODE" 2>/dev/null || break; sleep 1; done
+grep -q 'node is ready' "$WORK/node.log" || { echo 'gnodev failed to start; check GNOROOT and local ports 8888/26657' >&2; exit 1; }
+S=("$STOOLCTL" -remote "$RPC" -gnokey "$GNOKEY")
+integer() {
+  local data
+  data=$("$GNOKEY" query vm/qeval -data "$REALM.$1" -remote "$RPC")
+  [[ $data =~ data:\ \(([0-9]+)\ int64\) ]] || { echo "not an int64: $1" >&2; return 1; }
+  echo "${BASH_REMATCH[1]}"
+}
+advance_to_round() {
+  local now
+  for ((i=0; i<=WINDOW; i++)); do
+    now=$(integer "CurrentRound($WINDOW)")
+    if ((now >= $1)); then return; fi
+    # Only this local chain: a 1-ugnot transfer makes another block.
+    printf '\n' | "$GNOKEY" maketx send -send 1ugnot -to "$GUEST" -gas-fee 20000ugnot -gas-wanted 1000000 -broadcast -chainid dev -remote "$RPC" -insecure-password-stdin host >/dev/null 2>&1
+  done
+  echo "height did not reach round $1" >&2; return 1
+}
+GUEST=$("$GNOKEY" list | awk '$2=="guest" {print $6}')
+[[ $GUEST =~ ^g1[a-z0-9]{38}$ ]] || { echo 'cannot read demo guest address' >&2; exit 1; }
+"${S[@]}" open -key host -name 'Back room' -seats 3 -deposit 2000000 -window "$WINDOW"
+"${S[@]}" book -key guest -id 1
+"${S[@]}" book -key late -id 1
+round=$(integer 'BookingRound(1)')
+[[ $(integer 'BookingRound(2)') == "$round" ]] || { echo 'the two bookings landed in different rounds' >&2; exit 1; }
+expect_rejection() {
+  local message=$1 out
+  shift
+  if out=$("${S[@]}" "$@" 2>&1) || [[ $out != *"$message"* ]]; then
+    printf 'Expected "%s", got %s\n' "$message" "$out" >&2
+    return 1
+  fi
+}
+expect_rejection 'already booked this round' book -key guest -id 1
+expect_rejection 'has not started' checkin -key guest -id 1
+check_balance() {
+  local out
+  out=$("${S[@]}" escrow -id 1 -round "$round")
+  printf '%s\n' "$out"
+  grep -Fxq "balance $1 ugnot" <<< "$out"
+}
+check_balance 4,000,000
+advance_to_round "$round"
+"${S[@]}" checkin -key guest -id 1
+advance_to_round "$((round+1))"
+expect_rejection "check-in window is closed" checkin -key late -id 2
+"${S[@]}" close -key late -id 1 -round "$round"
+check_balance 0
+winner=$("${S[@]}" receipt -id 1)
+no_show=$("${S[@]}" receipt -id 2)
+[[ $winner == *'won 4 GNOT'* && $no_show == *'forfeited'* ]]
+printf '%s\n\n%s\n' "$winner" "$no_show"
