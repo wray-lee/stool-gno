@@ -92,6 +92,24 @@ func TestTxCommandGas(t *testing.T) {
 	}
 }
 
+func TestTxCommandPasswordStdin(t *testing.T) {
+	for _, passwordStdin := range []bool{false, true} {
+		fs, tf := newTxFlags("book")
+		if err := fs.Parse([]string{"-key", "alice"}); err != nil {
+			t.Fatal(err)
+		}
+		tf.passwordStdin = passwordStdin
+		cmd, err := txCommand(tf, "Book", "1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined := strings.Join(cmd, " ")
+		if !strings.Contains(joined, "-insecure-password-stdin alice") {
+			t.Fatalf("password flag missing: %s", joined)
+		}
+	}
+}
+
 func TestMoveCommandFirst(t *testing.T) {
 	for _, tc := range []struct{ in, want []string }{
 		{[]string{"-key", "close", "-remote=local", "book", "-id", "1"}, []string{"book", "-key", "close", "-remote=local", "-id", "1"}},

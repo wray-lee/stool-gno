@@ -132,7 +132,7 @@ Writes (sign with a gnokey key):
   close    -remote <rpc> -key <key> -id <table> -round <round>
 
 Flags: -chainid (default dev), -gnokey (default gnokey), -gas-fee (default 1000000ugnot),
-       -gas-wanted (default 300000000), -realm (default ` + realmPath + `).`)
+       -gas-wanted (default 300000000), -password-stdin, -realm (default ` + realmPath + `).`)
 }
 
 // ---------------------------------------------------------------------------
@@ -228,13 +228,14 @@ func eval(gnokey, remote, realm, expr string) (string, error) {
 // writes
 
 type txFlags struct {
-	remote    string
-	chainid   string
-	key       string
-	gnokey    string
-	realm     string
-	gasWanted int64
-	gasFee    string
+	remote        string
+	chainid       string
+	key           string
+	gnokey        string
+	realm         string
+	gasWanted     int64
+	gasFee        string
+	passwordStdin bool
 }
 
 func newTxFlags(name string) (*flag.FlagSet, *txFlags) {
@@ -247,6 +248,7 @@ func newTxFlags(name string) (*flag.FlagSet, *txFlags) {
 	fs.StringVar(&t.gnokey, "gnokey", "gnokey", "gnokey binary")
 	fs.Int64Var(&t.gasWanted, "gas-wanted", 300000000, "gas limit")
 	fs.StringVar(&t.gasFee, "gas-fee", "1000000ugnot", "gas fee")
+	fs.BoolVar(&t.passwordStdin, "password-stdin", false, "read the key password from stdin")
 	fs.StringVar(&t.realm, "realm", realmPath, "realm path")
 	return fs, t
 }
@@ -349,7 +351,11 @@ func tx(t *txFlags, fn string, args ...string) error {
 	if err != nil {
 		return err
 	}
-	out, err := run(t.gnokey, cmd...)
+	var stdin io.Reader = strings.NewReader("\n")
+	if t.passwordStdin {
+		stdin = os.Stdin
+	}
+	out, err := runWithStdin(t.gnokey, stdin, cmd...)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, out)
 	}
@@ -364,8 +370,12 @@ func tx(t *txFlags, fn string, args ...string) error {
 }
 
 func run(bin string, args ...string) (string, error) {
+	return runWithStdin(bin, strings.NewReader("\n"), args...)
+}
+
+func runWithStdin(bin string, stdin io.Reader, args ...string) (string, error) {
 	cmd := exec.Command(bin, args...)
-	cmd.Stdin = strings.NewReader("\n") // empty passphrase for -insecure-password-stdin
+	cmd.Stdin = stdin
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("%s %s: %w", bin, strings.Join(args, " "), err)

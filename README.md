@@ -86,6 +86,8 @@ environment variables. A local 50-seat, 50-payout `CloseRound` used
 amount, not `gas-used × price`: keep the two settings consistent with the
 target chain's minimum gas price.
 
+For a protected key, add `-password-stdin` to write commands and pipe the password on stdin.
+
 With a funded local key, `./bin/stoolctl book -id <table> -key <key>` also
 looks up the deposit. Save the booking number to find its receipt and see when to
 check in or settle.
@@ -101,13 +103,59 @@ deployer use `gno.land/r/<their-address>/...`. To use a different funded
 signer, change only `module` in the manifest and rebuild `stoolctl`. The
 realm derives its address and links from its loaded path.
 
-The realm is pending deployment. `KEY=<funded-owner-key> ./scripts/deploy.sh`
-checks namespace ownership and broadcasts the package. A submitted package
-can stay inert until approved. Check for `status: live` before sharing a
-realm link.
+The realm is live on Onyx (deployment tx
+`7kFRa3D8f/N/bdS8r4AwRmgFfA/woaPX2Cx1+AFZVv8=`, height 1,638,338).
+Right after the broadcast the package was `inert` ("waiting for a package
+approver to enable it"); Onyx package review then enabled it.
+
+- **Board:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool
+- **Demo table:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:t/1
+- **Round 81926:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:round/1/81926
+- **Receipts:** [host](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:b/1), [guest](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:b/2)
+
+Demo video: https://github.com/wray-lee/stool-gno/releases/tag/v0.1.0
+
+## How judges can try it
+
+Open the demo table and inspect round 81926 and both receipts. The round settled
+at block 1,638,524: the 4 GNOT escrow is empty and each checked-in guest received
+2 GNOT. The host and guest addresses and all transactions are public.
+
+To make your own table from the board, copy the generated gnokey command and
+run it with a funded Onyx key. For a faster CLI flow, build `stoolctl` and use
+your key with `-password-stdin`:
 
 ```sh
-RPC=https://rpc.onyx.testnets.gno.land:443
+export RPC=https://rpc.onyx.testnets.gno.land:443
+./bin/stoolctl open -key "$KEY" -name "Judge table" -seats 4 -deposit 2000000 -window 50 -remote "$RPC" -chainid onyx-1 -password-stdin
+./bin/stoolctl board -remote "$RPC"
+```
+
+Then book from a second funded key using the table id printed by `open`.
+Bookings target the next round; `table` shows its check-in block range.
+Check in during that range with `checkin -key <guest-key> -id <booking-id>`,
+then settle after the deadline with `close -key <key> -id <table-id> -round <round>`.
+All write commands accept `-password-stdin`; omit it for an unprotected key.
+New Onyx accounts must also hold enough GNOT for the realm storage deposit
+(a few GNOT in this demo, not just the 2 GNOT seat deposit).
+
+### Verified demo transactions
+
+| Step | Tx hash | Height |
+|---|---|---:|
+| addpkg | `7kFRa3D8f/N/bdS8r4AwRmgFfA/woaPX2Cx1+AFZVv8=` | 1,638,338 |
+| OpenTable | `hsbVzpH0NbHK4A44V2dfvqOMmA4e5j6v+frYLFWEgYM=` | 1,638,472 |
+| Host Book | `+MHxIG888qqAWkZ/2W3QEW+WRQ0xhB/QW3HhaPbg6+o=` | 1,638,485 |
+| Guest Book | `1jBGgwAHAHh2oEkLveS6StDWIw0G2mqs9JFhhkF71yo=` | 1,638,499 |
+| Host CheckIn | `OpGPiLQJ69KNvqAuD3zZ57xBTv26ZKKinT8bz4gDhTE=` | 1,638,510 |
+| Guest CheckIn | `53MbdygjA3uMPdlVZSmmtZxzA7Clf7FW0h+FJ2gUkSU=` | 1,638,511 |
+| CloseRound | `9yrVW9GYDEr3ce8pABaK9pDiKm70uaFjImYPyqzpggw=` | 1,638,524 |
+
+The derived escrow address for round 81926 was
+`g1uexhj62l64l9yt9wl635q8863a4c5r2e58t9lk`. It held `4000000ugnot`
+after both bookings and `0ugnot` after settlement. Check package status with:
+
+```sh
 gnokey query vm/qpkgmeta_json -data "$REALM" -remote "$RPC"
 ```
 
