@@ -132,7 +132,7 @@ The native Reserve command was checked with the pinned gnokey using
 - **Settled Round 82033:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:round/1/82033
 - **Receipts:** [Booking #1 (host, won 4 GNOT)](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:b/1), [Booking #2 (guest, forfeited)](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:b/2)
 - **Demo page:** https://blog.wray7.top/stool-gno/
-- **Demo video:** https://blog.wray7.top/stool-gno/ (direct MP4: [stool-demo-v2.mp4](https://blog.wray7.top/stool-gno/stool-demo-v2.mp4); the published MP4 shows the identical stool2 flow; a narrated v3 cut will be linked via YouTube once uploaded)
+- **Demo video:** [stool-demo-v3.mp4](https://blog.wray7.top/stool-gno/stool-demo-v3.mp4) — 1080p narrated v0.3.0 cut: live run on table 5, round 82552, one check-in and one no-show
 - **Latest release (v0.3.0):** https://github.com/wray-lee/stool-gno/releases/tag/v0.3.0
 
 Table #4 (Early Bird Tasting, 2 seats, 0 GNOT, 20-block window) was opened
@@ -215,9 +215,9 @@ recomputed as SHA-256 of the decoded transaction bytes in `/block?height=...`.
 |---|---|---:|
 | addpkg (stool3) | `bhS/4m+iEOp/tM2lhoj9ftguVFWvIevsseu1iN9xG60=` | 1,640,548 |
 | OpenTable (table 1) | `PPQ/+C8AyOENh4whdoiy83JIN0TzMRnScPAN8PCrgbs=` | 1,640,611 |
-| Book (host, booking 1) | `5Inoht0JkVdf7nJAPKBnpqoPoa67TPrSYIMQ5C5zyTU=` | 1,640,623 |
-| Book (guest, booking 2) | `gGOeAkeAiu9VK1ch+GVGL9oQHf1151qNyJ7h77s+B0Y=` | 1,640,624 |
-| CheckIn (host, booking 1) | `hLuyPILv41Hy1W2QAeCcLYcdhxiDHq6n+CGDJ/XrRbg=` | 1,640,635 |
+| Book (host, booking 1) | `gGOeAkeAiu9VK1ch+GVGL9oQHf1151qNyJ7h77s+B0Y=` | 1,640,624 |
+| Book (guest, booking 2) | `hLuyPILv41Hy1W2QAeCcLYcdhxiDHq6n+CGDJ/XrRbg=` | 1,640,635 |
+| CheckIn (host, booking 1) | `ivMDArJXyRyw0lALmK/I7Qm05FQkxNYcypToKItffF0=` | 1,640,641 |
 | Fund guest gas | `rOZlYPoyVg/I0nBntgWHf81hW/RcDXTGZIkoCOCyaaU=` | 1,640,666 |
 | CloseRound (table 1, round 82033) | `15FpUwixHPOzcFbaSsjoXJmw5Jt+9huiZNoAPuyYOsk=` | 1,640,671 |
 | OpenTable #2 (Judge Sandbox (Free)) | `SZNF2mAqzhGRm9Bxd2AXt44trYCp9/0Ua1eReEbuFF4=` | 1,649,911 |

@@ -31,7 +31,7 @@ The native Gnoweb UI provides a board, table seat map, booking commands, receipt
 - GitHub: https://github.com/wray-lee/stool-gno
 - Release v0.3.0: https://github.com/wray-lee/stool-gno/releases/tag/v0.3.0
 - Demo page: https://blog.wray7.top/stool-gno/
-- Demo video backup (MP4, stool2 flow; narrated v3 cut via YouTube once uploaded): https://blog.wray7.top/stool-gno/stool-demo-v2.mp4
+- Demo video (1080p narrated v0.3.0 cut, live run on table 5 round 82552): https://blog.wray7.top/stool-gno/stool-demo-v3.mp4
 - v2 realm: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2
 - v1 realm: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool
 
@@ -54,9 +54,9 @@ Table #1, round 82033: one checked in, one no-show. Every hash below was recompu
 |---|---|---:|
 | addpkg (stool3) | `bhS/4m+iEOp/tM2lhoj9ftguVFWvIevsseu1iN9xG60=` | 1,640,548 |
 | OpenTable (table 1) | `PPQ/+C8AyOENh4whdoiy83JIN0TzMRnScPAN8PCrgbs=` | 1,640,611 |
-| Book (host, booking 1) | `5Inoht0JkVdf7nJAPKBnpqoPoa67TPrSYIMQ5C5zyTU=` | 1,640,623 |
-| Book (guest, booking 2) | `gGOeAkeAiu9VK1ch+GVGL9oQHf1151qNyJ7h77s+B0Y=` | 1,640,624 |
-| CheckIn (host, booking 1) | `hLuyPILv41Hy1W2QAeCcLYcdhxiDHq6n+CGDJ/XrRbg=` | 1,640,635 |
+| Book (host, booking 1) | `gGOeAkeAiu9VK1ch+GVGL9oQHf1151qNyJ7h77s+B0Y=` | 1,640,624 |
+| Book (guest, booking 2) | `hLuyPILv41Hy1W2QAeCcLYcdhxiDHq6n+CGDJ/XrRbg=` | 1,640,635 |
+| CheckIn (host, booking 1) | `ivMDArJXyRyw0lALmK/I7Qm05FQkxNYcypToKItffF0=` | 1,640,641 |
 | Fund guest gas | `rOZlYPoyVg/I0nBntgWHf81hW/RcDXTGZIkoCOCyaaU=` | 1,640,666 |
 | CloseRound (table 1, round 82033) | `15FpUwixHPOzcFbaSsjoXJmw5Jt+9huiZNoAPuyYOsk=` | 1,640,671 |
 
