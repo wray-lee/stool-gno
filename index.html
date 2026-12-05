@@ -1,1 +1,181 @@
-<!doctype html><meta charset="utf-8"><title>Stool Tavern demo</title><video src="stool-demo-v2.mp4" controls style="max-width:100%"></video><p><a href="https://github.com/wray-lee/stool-gno">github.com/wray-lee/stool-gno</a></p>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14101C">
+<meta name="description" content="Stool Tavern: reservation board with no-show deposits and per-round derived escrow on Gno.land.">
+<title>Stool Tavern · Derived escrow on Gno.land</title>
+<link rel="icon" href="brand/logo_64.png">
+<style>
+:root{
+  --bg:#14101C; --surface:#1B1526; --line:#322845; --ember:#E08632; --gold:#F8D878;
+  --ink:#F4EFE6; --muted:#B6AAC8; --wood:#946B3E; --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --serif:Georgia,"Baskervville","Times New Roman",serif; --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:-20% 0 auto;height:720px;pointer-events:none;z-index:0;background:radial-gradient(ellipse 60% 55% at 72% 18%,rgba(224,134,50,.14),transparent 70%),radial-gradient(ellipse 50% 40% at 18% 4%,rgba(148,107,62,.10),transparent 70%)}
+img,video{display:block;max-width:100%}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.wrap{width:min(1160px,calc(100% - 40px));margin-inline:auto;position:relative;z-index:1}
+.top{position:sticky;top:0;z-index:10;background:rgba(20,16,28,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.bar{min-height:76px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px;text-decoration:none}
+.brand img{width:38px;height:38px;border-radius:9px}
+.brand strong{font:600 22px/1 var(--serif);letter-spacing:.01em}
+.pill{font:12px/1 var(--mono);color:var(--gold);border:1px solid var(--wood);border-radius:999px;padding:7px 11px;white-space:nowrap}
+nav{margin-left:auto;display:flex;align-items:center;gap:20px;font-size:14px}
+nav a{text-decoration:none;color:var(--muted)}
+nav a:hover{color:var(--ink)}
+.hero{padding:96px 0 64px;border-bottom:1px solid var(--line)}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(320px,.92fr);gap:56px;align-items:center}
+h1{font:400 clamp(44px,6.2vw,76px)/1.04 var(--serif);letter-spacing:-.025em;margin:0 0 22px}
+h1 em{display:block;color:var(--gold);font-style:italic}
+.lede{max-width:59ch;color:var(--muted);font-size:clamp(17px,1.8vw,20px);line-height:1.55;margin:0 0 34px}
+.actions{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 18px;border:1px solid var(--line);border-radius:6px;text-decoration:none;font-size:14px;font-weight:600;transition:background .18s,border-color .18s,color .18s}
+.btn.primary{background:var(--ember);border-color:var(--ember);color:#211708}
+.btn.primary:hover{background:var(--gold);border-color:var(--gold)}
+.btn.secondary{background:var(--surface);color:var(--ink)}
+.btn.secondary:hover{border-color:var(--wood)}
+.btn.ghost{background:transparent;color:var(--muted)}
+.btn.ghost:hover{color:var(--ink);border-color:var(--wood)}
+.poster{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 28px 70px rgba(0,0,0,.32)}
+.poster img{width:100%;aspect-ratio:16/9;object-fit:cover}
+.poster::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(20,16,28,.55))}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;margin-top:56px;border:1px solid var(--line);background:var(--line);border-radius:10px;overflow:hidden}
+.stat{background:var(--surface);padding:22px 20px}
+.stat b{display:block;font:600 21px/1.2 var(--mono);font-variant-numeric:tabular-nums;color:var(--gold)}
+.stat span{display:block;margin-top:8px;color:var(--muted);font-size:13px}
+section{padding:80px 0;border-bottom:1px solid var(--line)}
+h2{font:400 clamp(30px,3.8vw,44px)/1.15 var(--serif);letter-spacing:-.015em;margin:0 0 12px}
+.sub{color:var(--muted);max-width:68ch;margin:0 0 32px}
+.video-frame{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#0d0a13}
+.video-frame video{width:100%;aspect-ratio:16/9;object-fit:contain;background:#0d0a13}
+.caption{margin-top:16px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;color:var(--muted);font-size:14px}
+.caption a{color:var(--gold);text-decoration-thickness:1px;text-underline-offset:4px}
+.flow{display:grid;gap:22px}
+.flow img{width:100%;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;list-style:none;padding:0;margin:0;counter-reset:step}
+.steps li{counter-increment:step;position:relative;padding:18px 16px 16px;background:var(--surface);border:1px solid var(--line);border-radius:8px;color:var(--muted);font-size:14px}
+.steps li::before{content:"0" counter(step);display:block;font:600 14px/1 var(--mono);color:var(--ember);margin-bottom:10px}
+.steps strong{display:block;color:var(--ink);font-weight:600;margin-bottom:4px}
+.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.shot{display:block;text-decoration:none;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface);transition:border-color .18s,transform .18s}
+.shot:hover{border-color:var(--wood);transform:translateY(-2px)}
+.shot img{width:100%;aspect-ratio:16/9;object-fit:cover;background:#0d0a13}
+.shot figcaption{padding:18px 20px 20px}
+.shot h3{margin:0 0 6px;font:400 23px/1.25 var(--serif)}
+.shot p{margin:0;color:var(--muted);font-size:14px}
+footer{padding:64px 0 80px}
+footer h2{font-size:32px}
+.evidence{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.evidence div{background:var(--surface);padding:20px}
+.evidence dt{color:var(--muted);font-size:13px;margin-bottom:8px}
+.evidence dd{margin:0;font:13px/1.6 var(--mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.evidence a{color:var(--gold)}
+.endnote{margin-top:28px;color:var(--muted);font-size:13px}
+@media(max-width:860px){
+  .hero-grid{grid-template-columns:1fr;gap:34px}.poster{max-width:560px}
+  .stats{grid-template-columns:1fr}.steps{grid-template-columns:repeat(2,1fr)}.gallery{grid-template-columns:1fr}.evidence{grid-template-columns:1fr}
+  section{padding:60px 0}.hero{padding:64px 0 48px}
+}
+@media(max-width:560px){
+  .wrap{width:min(100% - 28px,1160px)}.bar{gap:12px;padding:12px 0}nav{width:100%;margin:0;justify-content:space-between;gap:8px;font-size:13px}
+  h1{font-size:42px}.btn{width:100%}.steps{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#top"><img src="brand/logo_64.png" alt="" width="38" height="38"><strong>Stool Tavern</strong></a>
+    <span class="pill">Onyx Testnet · stool3</span>
+    <nav aria-label="Quick links">
+      <a href="https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3" target="_blank" rel="noopener">Live Board</a>
+      <a href="https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:t/2" target="_blank" rel="noopener">Judge Sandbox</a>
+      <a href="https://github.com/wray-lee/stool-gno" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <h1>Every round keeps <em>its own coins.</em></h1>
+        <p class="lede">Reservation board with no-show deposits and per-round derived escrow on Gno.land. Every (table, round) holds its coins at its own bank-auditable address.</p>
+        <div class="actions">
+          <a class="btn primary" id="live-board" href="https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3" target="_blank" rel="noopener">Live Onyx Board</a>
+          <a class="btn secondary" id="judge-sandbox" href="https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:t/2" target="_blank" rel="noopener">Try 0-GNOT Judge Sandbox</a>
+          <a class="btn secondary" href="https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:round/1/82033" target="_blank" rel="noopener">Settled Round 82033</a>
+          <a class="btn ghost" href="https://github.com/wray-lee/stool-gno" target="_blank" rel="noopener">GitHub Repo</a>
+        </div>
+      </div>
+      <div class="poster"><img src="brand/social.png" alt="Stool Tavern reservation board and escrow walkthrough" width="1200" height="630"></div>
+    </div>
+    <div class="wrap stats">
+      <div class="stat"><b>34</b><span>Tests Pass (25 Gno + 9 Go)</span></div>
+      <div class="stat"><b>4,000,000 → 0</b><span>ugnot Audited</span></div>
+      <div class="stat"><b>chain.DerivePkgSubAddr</b><span>Escrow</span></div>
+    </div>
+  </section>
+
+  <section id="demo">
+    <div class="wrap">
+      <h2>See the round settle</h2>
+      <p class="sub">A short screen capture of booking, check-in, settlement, and the bank audit that follows the coins.</p>
+      <div class="video-frame"><video src="stool-demo-v2.mp4" controls preload="metadata" poster="brand/social.png">Your browser does not support embedded video. <a href="stool-demo-v2.mp4">Download stool-demo-v2.mp4</a>.</video></div>
+      <div class="caption"><span>Recorded on stool2; the booking, check-in, and settlement flow matches v0.3.0 stool3.</span><a href="stool-demo-v2.mp4" download>Download stool-demo-v2.mp4</a></div>
+    </div>
+  </section>
+
+  <section id="flow">
+    <div class="wrap flow">
+      <div>
+        <h2>Follow the money</h2>
+        <p class="sub">The loop is short and inspectable: reserve a stool, show up, settle the round, then verify the escrow address is empty.</p>
+      </div>
+      <img src="media/stool-flow.gif" alt="Stool Tavern book, check-in, settle, and bank audit flow" width="960" height="540">
+      <ol class="steps">
+        <li><strong>Open &amp; Book</strong>Host opens a table; guests reserve a stool with a no-show deposit.</li>
+        <li><strong>Check In</strong>Guests check in on-chain during the round's block window.</li>
+        <li><strong>Settle</strong>Anyone settles after the deadline; checked-in guests split no-show deposits (or the host takes the pot if nobody checks in).</li>
+        <li><strong>Audit 0 ugnot</strong>Read the derived address from the bank; the closed round holds 0 ugnot.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="walkthrough">
+    <div class="wrap">
+      <h2>Four screens, one round</h2>
+      <p class="sub">Open any screen at full resolution to read the board, the escrow address, and the settlement.</p>
+      <div class="gallery">
+        <a class="shot" href="media/01-live-board.png" target="_blank" rel="noopener"><img src="media/01-live-board.png" alt="Live Onyx board with three open tables and one closed table" loading="lazy"><figcaption><h3>Live Onyx Board</h3><p>3 open tables including the 0-GNOT Judge Sandbox, plus 1 closed table.</p></figcaption></a>
+        <a class="shot" href="media/02-seat-map-escrow.png" target="_blank" rel="noopener"><img src="media/02-seat-map-escrow.png" alt="Table 2 Judge Sandbox seat map and per-round derived escrow address" loading="lazy"><figcaption><h3>Table #2 Judge Sandbox</h3><p>6-stool seat map and the per-round derived escrow address.</p></figcaption></a>
+        <a class="shot" href="media/03-settled-round.png" target="_blank" rel="noopener"><img src="media/03-settled-round.png" alt="Settled round 82033 showing host win, guest forfeit, and 0 ugnot escrow" loading="lazy"><figcaption><h3>Settled Round 82033</h3><p>Host won 4 GNOT, the guest forfeited, escrow returned to 0 ugnot.</p></figcaption></a>
+        <a class="shot" href="media/04-stoolctl-live.png" target="_blank" rel="noopener"><img src="media/04-stoolctl-live.png" alt="stoolctl live RPC clock and bank audit with 34 passing tests" loading="lazy"><figcaption><h3>stoolctl Live Clock &amp; Bank Audit</h3><p>Auto-updating RPC clock alongside 34 passing tests.</p></figcaption></a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer id="evidence">
+  <div class="wrap">
+    <h2>Verified evidence</h2>
+    <p class="sub">Everything below is readable on-chain or in the repository. No trust required.</p>
+    <dl class="evidence">
+      <div><dt>Realm path</dt><dd>gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3</dd></div>
+      <div><dt>Round 82033 escrow address</dt><dd>g1nn56e9h7qgpstdmtdz8jgxa7g5wa585j5qkeef</dd></div>
+      <div><dt>Release</dt><dd><a href="https://github.com/wray-lee/stool-gno/releases/tag/v0.3.0" target="_blank" rel="noopener">v0.3.0 on GitHub</a></dd></div>
+      <div><dt>License</dt><dd>MIT</dd></div>
+    </dl>
+    <p class="endnote">Stool Tavern · Onyx Testnet · Built on Gno.land</p>
+  </div>
+</footer>
+</body>
+</html>
