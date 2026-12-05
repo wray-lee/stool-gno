@@ -1,4 +1,4 @@
-package stool2
+package stool
 
 import (
 	"chain"

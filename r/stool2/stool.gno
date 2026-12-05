@@ -1,4 +1,4 @@
-// Package stool2 is a reservation board with a no-show deposit.
+// Package stool is a reservation board with a no-show deposit.
 //
 // A host opens a table: seats, a deposit in ugnot, and a round length in
 // blocks. A guest books a seat in the next round and pays the deposit. The
@@ -21,7 +21,7 @@
 // compute it off-chain, read its balance with a plain bank query, and check
 // that it covers the deposits booked for that round. Realm state stores no
 // balances.
-package stool2
+package stool
 
 import (
 	"chain"
