@@ -25,10 +25,14 @@ func Render(path string) string {
 		return renderTable(path[len("t/"):])
 	case strings.HasPrefix(path, "b/"):
 		return renderBooking(path[len("b/"):])
+	case strings.HasPrefix(path, "receipt/"):
+		return "Booking #" + strings.TrimPrefix(path, "receipt/")
 	case strings.HasPrefix(path, "round/"):
 		return renderRound(path[len("round/"):], false)
 	case strings.HasPrefix(path, "clock/"):
 		return renderRound(path[len("clock/"):], true)
+	case strings.HasPrefix(path, "status/"):
+		return renderBookingPage(strings.TrimPrefix(path, "status/"), true)
 	}
 	return renderHome()
 }
@@ -38,11 +42,8 @@ func renderHome() string {
 	b.WriteString("# Stool Tavern\n\nFind a seat for the next sitting. Book with a deposit, then check in during your round. At settlement, guests who checked in share the no-show deposits. If every seat is a no-show, the host takes the pot.\n\n")
 	b.WriteString("## Open tables\n\n")
 	open := 0
-	tables.ReverseIterate("", "", func(key string, value any) bool {
-		t := value.(*Table)
-		if !t.Open {
-			return false
-		}
+	openTbls.ReverseIterate("", "", func(key string, value any) bool {
+		t := mustTable(keyInt(key))
 		if open == 0 {
 			b.WriteString("| # | Table | Seats | Deposit | Next round |\n|---|---|---|---:|---|\n")
 		}
@@ -68,11 +69,8 @@ func renderHome() string {
 
 	b.WriteString("## Closed tables\n\n")
 	closedN := 0
-	tables.ReverseIterate("", "", func(key string, value any) bool {
-		t := value.(*Table)
-		if t.Open {
-			return false
-		}
+	closedTbls.ReverseIterate("", "", func(key string, value any) bool {
+		t := mustTable(keyInt(key))
 		if closedN == 0 {
 			b.WriteString("| # | Table | Host |\n|---|---|---|\n")
 		}
@@ -143,23 +141,35 @@ func renderTable(raw string) string {
 		b.WriteString("\n")
 	}
 
-	b.WriteString("## Earlier rounds\n\n")
-	shown := 0
-	for r := running - 1; r >= 1 && running-r <= 12; r-- {
-		if len(RoundBookings(id, r)) == 0 {
-			continue
+	b.WriteString("## Unsettled rounds\n\n")
+	unsettled := UnsettledRounds(id)
+	if len(unsettled) == 0 {
+		b.WriteString("No unsettled rounds. Direct round and booking links remain available.\n")
+	}
+	for i := len(unsettled) - 1; i >= 0; i-- {
+		r := unsettled[i]
+		label := "reserved"
+		if r < running {
+			label = "ready to settle"
+		} else if r == running {
+			label = "checking in"
 		}
-		label := "ready to settle"
+		b.WriteString("- [Round " + strconv.FormatInt(r, 10) + " (" + label + ")](/r/" + webPath + ":" + roundSubpath(id, r) + ")\n")
+	}
+	b.WriteString("\n## Settled rounds\n\nLatest 12; earlier rounds remain available by their round links and booking receipts.\n\n")
+	shown := 0
+	settledRounds.ReverseIterate(pad(int64(id))+"/", pad(int64(id))+"/~", func(key string, _ any) bool {
+		r := parseInt(strings.Split(key, "/")[1])
+		label := "settled"
 		if Cancelled(id, r) {
 			label = "cancelled, deposits refunded"
-		} else if closedAt(id, r) {
-			label = "settled"
 		}
 		b.WriteString("- [Round " + strconv.FormatInt(r, 10) + " (" + label + ")](/r/" + webPath + ":" + roundSubpath(id, r) + ")\n")
 		shown++
-	}
+		return shown == 12
+	})
 	if shown == 0 {
-		b.WriteString("Find earlier rounds from their booking receipts.\n")
+		b.WriteString("No settled rounds yet.\n")
 	}
 
 	b.WriteString("\nHost " + shortAddr(t.Host) + " · " + blockCount(t.Window) + " per round.\n\n")
@@ -215,14 +225,15 @@ func renderBook(raw string) string {
 	if t.Deposit > 0 {
 		send = "  -send \"" + strconv.FormatInt(t.Deposit, 10) + "ugnot\" \\\n"
 	}
+	round := CurrentRound(t.Window) + 1
 	return "# Reserve a stool at " + sanitize.InlineText(t.Name) + "\n\n" +
-		"Deposit: **" + gnot(t.Deposit) + "**. One booking per guest per round. The transaction books the next sitting at the height it lands.\n\n" +
+		"Deposit: **" + gnot(t.Deposit) + "** for **round " + strconv.FormatInt(round, 10) + "**. One booking per guest per round. If the round changes before the transaction lands, it is rejected. Refresh this page to book the current sitting.\n\n" +
 		"Set `KEY`, `RPC` and `CHAIN_ID` for your node, then sign with your local key.\n\n" +
 		"```sh\ngnokey maketx call \\\n" +
 		"  -pkgpath \"" + pkgPath + "\" \\\n" +
-		"  -func Book -args " + strconv.Itoa(id) + " \\\n" + send +
+		"  -func Book -args " + strconv.Itoa(id) + " " + strconv.FormatInt(round, 10) + " \\\n" + send +
 		"  -gas-fee ${GAS_FEE:-1000000ugnot} \\\n  -gas-wanted ${GAS_WANTED:-300000000} \\\n" +
-		"  -remote \"${RPC:?}\" \\\n  -chainid \"${CHAIN_ID:?}\" \\\n  -broadcast \"${KEY:?}\"\n```\n\n" +
+		"  -remote \"${RPC:?}\" \\\n  -chainid \"${CHAIN_ID:?}\" \\\n  -broadcast -password-stdin \"${KEY:?}\"\n```\n\n" +
 		"[Back to the table](/r/" + webPath + ":t/" + strconv.Itoa(id) + ")\n"
 }
 
@@ -257,8 +268,12 @@ func renderRoundRows(tableID int, round int64) string {
 }
 
 func renderBooking(raw string) string {
+	return renderBookingPage(raw, false)
+}
+
+func renderBookingPage(raw string, clockOnly bool) string {
 	id, err := strconv.Atoi(raw)
-	if err != nil {
+	if err != nil || id < 1 {
 		return "404: bad booking id\n"
 	}
 	v := books.Get(pad(int64(id)))
@@ -266,6 +281,9 @@ func renderBooking(raw string) string {
 		return "404: no such booking\n"
 	}
 	bk := v.(*Booking)
+	if clockOnly {
+		return roundResultFor(bk.Table, bk.Round).bookingStatus(id, bk)
+	}
 	t := mustTable(bk.Table)
 	roundLink := "/r/" + webPath + ":" + roundSubpath(bk.Table, bk.Round)
 	start := RoundStart(bk.Round, t.Window)
@@ -357,7 +375,7 @@ func renderRound(raw string, clockOnly bool) string {
 	if done && result.winners == 0 && result.pot > 0 {
 		b.WriteString("| Host payout | " + gnot(result.pot) + " |\n")
 	}
-	b.WriteString("\nFor the live countdown, run " + inlineCode("stoolctl live -id "+strconv.Itoa(id)+" -round "+strconv.FormatInt(round, 10)) + " with this node’s RPC.\n")
+	b.WriteString("\nNative Gnoweb status is refresh-based. For the live countdown, run " + inlineCode("stoolctl live -id "+strconv.Itoa(id)+" -round "+strconv.FormatInt(round, 10)) + " with this node’s RPC.\n")
 	b.WriteString("\nThe escrow address is " + inlineCode("chain.DerivePkgSubAddr(\""+pkgPath+"\", \""+roundSubpath(id, round)+"\")") + ".\n")
 	b.WriteString("Anyone can compute it and read its balance; it is not a number the realm reports about itself.\n\n")
 	b.WriteString(renderRoundRows(id, round))

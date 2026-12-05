@@ -1,4 +1,4 @@
-package stool
+package stool2
 
 import (
 	"chain"
@@ -25,6 +25,10 @@ func reset() {
 	roundIdx = avl.Tree{}
 	occupancy = avl.Tree{}
 	closed = avl.Tree{}
+	openTbls = avl.Tree{}
+	closedTbls = avl.Tree{}
+	openRounds = avl.Tree{}
+	settledRounds = avl.Tree{}
 	cancelled = avl.Tree{}
 	bookedBy = avl.Tree{}
 	nextTable = 0
@@ -45,7 +49,7 @@ func openTable(cur realm, seats int, deposit, window int64) int {
 func bookAs(cur realm, who address, id int, send int64) int {
 	testing.SetRealm(testing.NewUserRealm(who))
 	testing.SetOriginSend(chain.Coins{chain.NewCoin("ugnot", send)})
-	return Book(cross(cur), id)
+	return Book(cross(cur), id, CurrentRound(mustTable(id).Window)+1)
 }
 
 func checkInAs(cur realm, who address, id int) {
@@ -130,11 +134,11 @@ func TestBookRequiresExactDeposit(cur realm, t *testing.T) {
 	fundRealm(1000)
 	testing.SetRealm(testing.NewUserRealm(bob))
 	testing.SetOriginSend(chain.Coins{chain.NewCoin("ugnot", 99)})
-	uassert.AbortsContains(t, cur, "send exactly", func() { Book(cross(cur), id) })
+	uassert.AbortsContains(t, cur, "send exactly", func() { Book(cross(cur), id, CurrentRound(mustTable(id).Window)+1) })
 	testing.SetOriginSend(chain.Coins{chain.NewCoin("ugnot", 101)})
-	uassert.AbortsContains(t, cur, "send exactly", func() { Book(cross(cur), id) })
+	uassert.AbortsContains(t, cur, "send exactly", func() { Book(cross(cur), id, CurrentRound(mustTable(id).Window)+1) })
 	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100), chain.NewCoin("other", 1)))
-	uassert.AbortsContains(t, cur, "send exactly", func() { Book(cross(cur), id) })
+	uassert.AbortsContains(t, cur, "send exactly", func() { Book(cross(cur), id, CurrentRound(mustTable(id).Window)+1) })
 	if BookingCount() != 0 {
 		t.Fatalf("failed books must not persist, got %d", BookingCount())
 	}
@@ -149,7 +153,7 @@ func TestSeatLimit(cur realm, t *testing.T) {
 	bookAs(cur, bob, id, 100)
 	testing.SetRealm(testing.NewUserRealm(carol))
 	testing.SetOriginSend(chain.Coins{chain.NewCoin("ugnot", 100)})
-	uassert.AbortsContains(t, cur, "no seats left", func() { Book(cross(cur), id) })
+	uassert.AbortsContains(t, cur, "no seats left", func() { Book(cross(cur), id, CurrentRound(mustTable(id).Window)+1) })
 }
 
 func TestDuplicateBooking(cur realm, t *testing.T) {
@@ -159,7 +163,7 @@ func TestDuplicateBooking(cur realm, t *testing.T) {
 	round := roundOf(t, b)
 	testing.SetRealm(testing.NewUserRealm(bob))
 	testing.SetOriginSend(chain.Coins{chain.NewCoin("ugnot", 100)})
-	uassert.AbortsContains(t, cur, "already booked this round", func() { Book(cross(cur), id) })
+	uassert.AbortsContains(t, cur, "already booked this round", func() { Book(cross(cur), id, CurrentRound(mustTable(id).Window)+1) })
 	if BookingCount() != 1 {
 		t.Fatalf("duplicate book changed count to %d", BookingCount())
 	}
@@ -341,7 +345,7 @@ func TestCloseTableRefundsUpcoming(cur realm, t *testing.T) {
 	if !Cancelled(id, round) {
 		t.Fatalf("round should be marked cancelled")
 	}
-	uassert.AbortsContains(t, cur, "table is closed", func() { Book(cross(cur), id) })
+	uassert.AbortsContains(t, cur, "table is closed", func() { Book(cross(cur), id, CurrentRound(mustTable(id).Window)+1) })
 	skipToDeadline(round, 10)
 	uassert.AbortsContains(t, cur, "cancelled", func() { CloseRound(cross(cur), id, round) })
 }
@@ -555,5 +559,69 @@ func TestHostLimitAndBoardRange(cur realm, t *testing.T) {
 	}
 	if !contains(Render("t/1"), "Back room") {
 		t.Fatalf("older table lost its direct link")
+	}
+}
+
+
+func TestBookRejectsStaleRound(cur realm, t *testing.T) {
+	const window = int64(10)
+	id := openTable(cur, 2, 100, window)
+	fundRealm(1000)
+	round := CurrentRound(window) + 1
+	skipToHeight(RoundStart(round, window))
+	testing.SetRealm(testing.NewUserRealm(bob))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 100)))
+	uassert.AbortsContains(t, cur, "stale booking round", func() { Book(cross(cur), id, round) })
+	if BookingCount() != 0 || EscrowBalance(id, round) != 0 {
+		t.Fatal("stale booking changed state")
+	}
+	if got := Render("book/1"); !contains(got, "round "+strconv.FormatInt(CurrentRound(window)+1, 10)) || !contains(got, "-args 1 "+strconv.FormatInt(CurrentRound(window)+1, 10)) {
+		t.Fatalf("booking page did not pin current round: %s", got)
+	}
+}
+
+func TestUnsettledRoundSurvivesArchiveCap(cur realm, t *testing.T) {
+	const window = int64(1)
+	reset()
+	testing.SetRealm(testing.NewUserRealm(alice))
+	id := openTable(cur, 2, 100, window)
+	fundRealm(1000)
+	first := bookAs(cur, bob, id, 100)
+	firstRound := roundOf(t, first)
+	skipToDeadline(firstRound, window)
+	// Keep creating and settling new rounds, leaving firstRound unresolved.
+	for i := 0; i < 15; i++ {
+		fundRealm(1000)
+		skipToHeight(RoundStart(CurrentRound(window), window))
+		b := bookAs(cur, carol, id, 100)
+		r := roundOf(t, b)
+		skipToDeadline(r, window)
+		CloseRound(cross(cur), id, r)
+	}
+	if got := UnsettledRounds(id); len(got) != 1 || got[0] != firstRound {
+		t.Fatalf("unsettled index = %v, want [%d]", got, firstRound)
+	}
+	page := Render("t/1")
+	if !contains(page, "Round "+strconv.FormatInt(firstRound, 10)+" (ready to settle)") {
+		t.Fatalf("old unresolved round vanished from table: %s", page)
+	}
+	if !contains(Render("status/"+strconv.Itoa(first)), "no-show, awaiting settlement") {
+		t.Fatal("direct receipt lookup lost no-show status")
+	}
+}
+
+func TestBoardIndexesVisitOnlyMatchingRows(cur realm, t *testing.T) {
+	reset()
+	testing.SetRealm(testing.NewUserRealm(alice))
+	for i := 0; i < maxListed+5; i++ {
+		id := OpenTable(cross(cur), "Opposite", 1, 0, 10)
+		CloseTable(cross(cur), id)
+	}
+	id := OpenTable(cross(cur), "Visible open", 2, 0, 10)
+	visits := 0
+	openTbls.ReverseIterate("", "", func(string, any) bool { visits++; return false })
+	page := Render("")
+	if !contains(page, "Visible open") || !openTbls.Has(pad(int64(id))) || visits != 1 {
+		t.Fatalf("open index was not bounded: visits=%d page=%s", visits, page)
 	}
 }

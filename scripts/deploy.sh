@@ -16,4 +16,4 @@ signer=$("$GNOKEY" list | awk -v key="$KEY" '$2==key {print $6}')
 echo "Deploying $REALM to $CHAINID. Verify live status with vm/qpkgmeta_json after broadcast."
 "$GNOKEY" maketx addpkg -pkgpath "$REALM" -pkgdir "$ROOT/r/stool" \
   -gas-fee "$GAS_FEE" -gas-wanted "$GAS_WANTED" -max-deposit 500000000ugnot \
-  -broadcast -remote "$RPC" -chainid "$CHAINID" -insecure-password-stdin "$KEY"
+  -broadcast -remote "$RPC" -chainid "$CHAINID" -password-stdin "$KEY"

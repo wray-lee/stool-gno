@@ -51,16 +51,18 @@ func main() {
 		err = readRendered(args, "b/")
 	case "escrow":
 		err = escrow(args)
+	case "receipt-id":
+		err = receiptID(args)
 	case "live":
 		err = live(args)
 	case "open":
-		err = open(args)
+		_, err = open(args)
 	case "book":
-		err = book(args)
+		_, err = book(args)
 	case "checkin":
-		err = checkin(args)
+		_, err = checkin(args)
 	case "close":
-		err = closeRound(args)
+		_, err = closeRound(args)
 	case "help", "-h", "--help":
 		if len(args) != 0 {
 			fmt.Fprintf(os.Stderr, "error: unexpected argument %q\n", args[0])
@@ -80,7 +82,7 @@ func main() {
 
 var commands = map[string]bool{
 	"board": true, "table": true, "receipt": true, "escrow": true,
-	"open": true, "book": true, "checkin": true, "close": true, "live": true,
+	"open": true, "book": true, "checkin": true, "close": true, "live": true, "receipt-id": true,
 	"help": true, "-h": true, "--help": true,
 }
 
@@ -180,6 +182,26 @@ func readRendered(args []string, prefix string) error {
 	return nil
 }
 
+func receiptID(args []string) error {
+	fs, r := newReadFlags("receipt-id")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if r.id < 1 {
+		return fmt.Errorf("receipt-id needs a positive -id")
+	}
+	v, err := eval(r.gnokey, r.remote, r.realm, "BookingRound("+strconv.Itoa(r.id)+")")
+	if err != nil {
+		return err
+	}
+	round, err := typedInt64(v)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("BOOKING ID:  %d\nROUND:      %d\n", r.id, round)
+	return nil
+}
+
 func escrow(args []string) error {
 	fs, r := newReadFlags("escrow")
 	round := fs.Int64("round", 0, "round number")
@@ -253,65 +275,84 @@ func newTxFlags(name string) (*flag.FlagSet, *txFlags) {
 	return fs, t
 }
 
-func open(args []string) error {
+func open(args []string) (txResult, error) {
 	fs, t := newTxFlags("open")
 	name := fs.String("name", "", "table name")
 	seats := fs.Int("seats", 0, "number of seats")
 	deposit := fs.Int64("deposit", 0, "deposit per seat, in ugnot")
 	window := fs.Int64("window", 0, "round length in blocks")
 	if err := parseFlags(fs, args); err != nil {
-		return err
+		return txResult{}, err
 	}
 	if *name == "" || len(*name) > 64 || *seats < 1 || *seats > 50 || *deposit < 0 || *deposit > 1_000_000_000 || *window < 1 || *window > 1_000_000 {
-		return fmt.Errorf("open needs a name (1-64 chars), seats 1-50, deposit 0-1000000000 ugnot and window 1-1000000")
+		return txResult{}, fmt.Errorf("open needs a name (1-64 chars), seats 1-50, deposit 0-1000000000 ugnot and window 1-1000000")
 	}
-	return tx(t, "OpenTable", *name, strconv.Itoa(*seats), strconv.FormatInt(*deposit, 10), strconv.FormatInt(*window, 10))
+	result, err := tx(t, "OpenTable", *name, strconv.Itoa(*seats), strconv.FormatInt(*deposit, 10), strconv.FormatInt(*window, 10))
+	if err == nil && result.id > 0 {
+		fmt.Printf("TABLE ID:   %d\n", result.id)
+	}
+	return result, err
 }
 
-func book(args []string) error {
+func book(args []string) (txResult, error) {
 	fs, t := newTxFlags("book")
 	id := fs.Int("id", 0, "table id")
 	if err := parseFlags(fs, args); err != nil {
-		return err
+		return txResult{}, err
 	}
 	if *id < 1 {
-		return fmt.Errorf("book needs a positive -id")
+		return txResult{}, fmt.Errorf("book needs a positive -id")
+	}
+	roundValue, err := eval(t.gnokey, t.remote, t.realm, "CurrentRound(TableWindow("+strconv.Itoa(*id)+"))+1")
+	if err != nil {
+		return txResult{}, err
+	}
+	round, err := typedInt64(roundValue)
+	if err != nil {
+		return txResult{}, fmt.Errorf("invalid round %q: %w", roundValue, err)
+	}
+	if round < 1 {
+		return txResult{}, fmt.Errorf("invalid next round %d", round)
 	}
 	v, err := eval(t.gnokey, t.remote, t.realm, "TableDeposit("+strconv.Itoa(*id)+")")
 	if err != nil {
-		return err
+		return txResult{}, err
 	}
 	dep, err := typedInt64(v)
 	if err != nil {
-		return fmt.Errorf("invalid deposit %q: %w", v, err)
+		return txResult{}, fmt.Errorf("invalid deposit %q: %w", v, err)
 	}
 	if dep < 0 || dep > 1_000_000_000 {
-		return fmt.Errorf("deposit %d ugnot is outside the allowed range", dep)
+		return txResult{}, fmt.Errorf("deposit %d ugnot is outside the allowed range", dep)
 	}
-	return tx(t, "Book", strconv.Itoa(*id), "send", strconv.FormatInt(dep, 10))
+	result, err := tx(t, "Book", strconv.Itoa(*id), strconv.FormatInt(round, 10), "send", strconv.FormatInt(dep, 10))
+	if err == nil && result.id > 0 {
+		fmt.Printf("BOOKING ID:  %d (round %d)\n", result.id, round)
+	}
+	return result, err
 }
 
-func checkin(args []string) error {
+func checkin(args []string) (txResult, error) {
 	fs, t := newTxFlags("checkin")
 	id := fs.Int("id", 0, "booking id")
 	if err := parseFlags(fs, args); err != nil {
-		return err
+		return txResult{}, err
 	}
 	if *id < 1 {
-		return fmt.Errorf("checkin needs a positive -id")
+		return txResult{}, fmt.Errorf("checkin needs a positive -id")
 	}
 	return tx(t, "CheckIn", strconv.Itoa(*id))
 }
 
-func closeRound(args []string) error {
+func closeRound(args []string) (txResult, error) {
 	fs, t := newTxFlags("close")
 	id := fs.Int("id", 0, "table id")
 	round := fs.Int64("round", 0, "round to settle")
 	if err := parseFlags(fs, args); err != nil {
-		return err
+		return txResult{}, err
 	}
 	if *id < 1 || *round < 1 {
-		return fmt.Errorf("close needs a positive -id and -round")
+		return txResult{}, fmt.Errorf("close needs a positive -id and -round")
 	}
 	return tx(t, "CloseRound", strconv.Itoa(*id), strconv.FormatInt(*round, 10))
 }
@@ -345,11 +386,16 @@ func txCommand(t *txFlags, fn string, args ...string) ([]string, error) {
 	return cmd, nil
 }
 
+// txResult carries the committed booking id alongside the transaction result.
+type txResult struct {
+	id int
+}
+
 // tx calls a realm function. A trailing "send", <ugnot> pair attaches coins.
-func tx(t *txFlags, fn string, args ...string) error {
+func tx(t *txFlags, fn string, args ...string) (txResult, error) {
 	cmd, err := txCommand(t, fn, args...)
 	if err != nil {
-		return err
+		return txResult{}, err
 	}
 	var stdin io.Reader = strings.NewReader("\n")
 	if t.passwordStdin {
@@ -357,16 +403,27 @@ func tx(t *txFlags, fn string, args ...string) error {
 	}
 	out, err := runWithStdin(t.gnokey, stdin, cmd...)
 	if err != nil {
-		return fmt.Errorf("%w\n%s", err, out)
+		return txResult{}, fmt.Errorf("%w\n%s", err, out)
 	}
+	var result txResult
 	for _, line := range strings.Split(out, "\n") {
 		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "(") && strings.Contains(l, " int)") && (fn == "Book" || fn == "OpenTable") {
+			start := strings.Index(l, "(")
+			end := strings.Index(l, " int)")
+			if start >= 0 && end > start {
+				id, parseErr := strconv.Atoi(l[start+1 : end])
+				if parseErr == nil {
+					result.id = id
+				}
+			}
+		}
 		if strings.HasPrefix(l, "OK") || strings.HasPrefix(l, "GAS USED") ||
-			strings.HasPrefix(l, "HEIGHT") || strings.HasPrefix(l, "TX HASH") {
+			strings.HasPrefix(l, "HEIGHT") || strings.HasPrefix(l, "TX HASH") || strings.HasPrefix(l, "(") {
 			fmt.Println(l)
 		}
 	}
-	return nil
+	return result, nil
 }
 
 func run(bin string, args ...string) (string, error) {

@@ -3,6 +3,8 @@ package main
 import (
 	"flag"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -52,11 +54,12 @@ func TestIDsMustBePositive(t *testing.T) {
 		{"table", []string{"-id", "0"}, func(a []string) error { return readRendered(a, "t/") }},
 		{"receipt", []string{"-id", "-1"}, func(a []string) error { return readRendered(a, "b/") }},
 		{"escrow", []string{"-id", "1", "-round", "0"}, escrow},
-		{"book", []string{"-id", "0"}, book},
-		{"checkin", []string{"-id", "-1"}, checkin},
-		{"close", []string{"-id", "1", "-round", "0"}, closeRound},
-		{"open-seats", []string{"-key", "alice", "-name", "x", "-seats", "0", "-window", "1"}, open},
-		{"open-window", []string{"-key", "alice", "-name", "x", "-seats", "1", "-window", "0"}, open},
+		{"receipt-id", []string{"-id", "0"}, receiptID},
+		{"book", []string{"-id", "0"}, func(a []string) error { _, err := book(a); return err }},
+		{"checkin", []string{"-id", "-1"}, func(a []string) error { _, err := checkin(a); return err }},
+		{"close", []string{"-id", "1", "-round", "0"}, func(a []string) error { _, err := closeRound(a); return err }},
+		{"open-seats", []string{"-key", "alice", "-name", "x", "-seats", "0", "-window", "1"}, func(a []string) error { _, err := open(a); return err }},
+		{"open-window", []string{"-key", "alice", "-name", "x", "-seats", "1", "-window", "0"}, func(a []string) error { _, err := open(a); return err }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.call(tc.args); err == nil {
@@ -120,5 +123,45 @@ func TestMoveCommandFirst(t *testing.T) {
 		if got := moveCommandFirst(tc.in); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%q -> %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestWriteStdoutIncludesIDs(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "gnokey")
+	script := "#!/bin/sh\ncase \"$*\" in\n  *vm/qeval*CurrentRound*) echo 'data: (42 int64)' ;;\n  *vm/qeval*TableDeposit*) echo 'data: (2000000 int64)' ;;\n  *OpenTable*) echo '(7 int)'; echo 'OK!' ;;\n  *Book*) echo '(9 int)'; echo 'OK!' ;;\n  *) echo 'OK!' ;;\nesac\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	capture := func(fn func() error) string {
+		t.Helper()
+		old := os.Stdout
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stdout = w
+		err = fn()
+		w.Close()
+		os.Stdout = old
+		out, _ := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	out := capture(func() error {
+		_, err := open([]string{"-gnokey", bin, "-key", "alice", "-name", "x", "-seats", "2", "-deposit", "1", "-window", "1"})
+		return err
+	})
+	if !strings.Contains(out, "(7 int)") || !strings.Contains(out, "TABLE ID:   7") {
+		t.Fatalf("missing explicit table id: %s", out)
+	}
+	out = capture(func() error {
+		_, err := book([]string{"-gnokey", bin, "-key", "bob", "-id", "1"})
+		return err
+	})
+	if !strings.Contains(out, "(9 int)") || !strings.Contains(out, "BOOKING ID:  9") {
+		t.Fatalf("missing explicit booking id: %s", out)
 	}
 }

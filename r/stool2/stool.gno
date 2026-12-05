@@ -1,4 +1,4 @@
-// Package stool is a reservation board with a no-show deposit.
+// Package stool2 is a reservation board with a no-show deposit.
 //
 // A host opens a table: seats, a deposit in ugnot, and a round length in
 // blocks. A guest books a seat in the next round and pays the deposit. The
@@ -21,7 +21,7 @@
 // compute it off-chain, read its balance with a plain bank query, and check
 // that it covers the deposits booked for that round. Realm state stores no
 // balances.
-package stool
+package stool2
 
 import (
 	"chain"
@@ -29,6 +29,7 @@ import (
 	"chain/runtime"
 	"chain/runtime/unsafe"
 	"strconv"
+	"strings"
 
 	"gno.land/p/nt/avl/v0"
 )
@@ -74,6 +75,10 @@ var (
 	roundIdx  avl.Tree // pad(tableID)/pad(round)/pad(bookingID) -> bookingID
 	occupancy avl.Tree // pad(tableID)/pad(round) -> int
 	closed    avl.Tree // pad(tableID)/pad(round) -> bool
+	openTbls  avl.Tree // pad(tableID) -> nil while open
+	closedTbls avl.Tree // pad(tableID) -> nil after closure
+	openRounds avl.Tree // pad(tableID)/pad(round) -> nil while unsettled
+	settledRounds avl.Tree // pad(tableID)/pad(round) -> nil after settlement
 	cancelled avl.Tree // pad(tableID)/pad(round) -> bool
 	bookedBy  avl.Tree // pad(tableID)/pad(round)/address -> bookingID
 
@@ -169,6 +174,7 @@ func OpenTable(cur realm, name string, seats int, deposit int64, window int64) i
 		Window:  window,
 		Open:    true,
 	})
+	openTbls.Set(pad(int64(nextTable)), nil)
 	chain.Emit("TableOpened",
 		"id", strconv.Itoa(nextTable),
 		"host", cur.Previous().Address().String(),
@@ -192,6 +198,8 @@ func CloseTable(cur realm, tableID int) {
 		panic("table is already closed")
 	}
 	t.Open = false
+	openTbls.Remove(pad(int64(tableID)))
+	closedTbls.Set(pad(int64(tableID)), nil)
 	n := hostTables.Get(t.Host.String()).(int)
 	if n == 1 {
 		hostTables.Remove(t.Host.String())
@@ -221,6 +229,8 @@ func CloseTable(cur realm, tableID int) {
 	occupancy.Remove(roundKey(tableID, round))
 	if len(ids) > 0 {
 		cancelled.Set(roundKey(tableID, round), true)
+		openRounds.Remove(roundKey(tableID, round))
+		settledRounds.Set(roundKey(tableID, round), nil)
 	}
 	chain.Emit("TableClosed",
 		"id", strconv.Itoa(tableID),
@@ -228,11 +238,11 @@ func CloseTable(cur realm, tableID int) {
 		"refunds", strconv.Itoa(len(ids)))
 }
 
-// Book reserves one seat in the next round and takes the deposit.
+// Book reserves one seat in the displayed next round and takes the deposit.
 //
 // The call must carry exactly the table's deposit, in ugnot. A guest can hold
 // at most one booking per round: the second call aborts.
-func Book(cur realm, tableID int) int {
+func Book(cur realm, tableID int, expectedRound ...int64) int {
 	if !cur.Previous().IsUserCall() {
 		panic("only an EOA can book")
 	}
@@ -244,9 +254,13 @@ func Book(cur realm, tableID int) int {
 	if sent.AmountOf("ugnot") != t.Deposit || len(sent) > 1 || (len(sent) == 1 && sent[0].Denom != "ugnot") {
 		panic("send exactly " + strconv.FormatInt(t.Deposit, 10) + "ugnot")
 	}
-	// The next round has not started, so its whole window is available for
-	// check-in; see CheckIn for the other half of that guard.
+	// Pin the round the client displayed; a delayed transaction must not
+	// silently book a different sitting. Its whole window remains open.
 	round := CurrentRound(t.Window) + 1
+	if len(expectedRound) > 0 && expectedRound[0] != round {
+		panic("stale booking round: displayed " + strconv.FormatInt(expectedRound[0], 10) + ", current " + strconv.FormatInt(round, 10))
+	}
+	openRounds.Set(roundKey(tableID, round), nil)
 	guest := cur.Previous().Address()
 	guestKey := roundPrefix(tableID, round) + guest.String()
 	if bookedBy.Get(guestKey) != nil {
@@ -377,6 +391,8 @@ func CloseRound(cur realm, tableID int, round int64) {
 		bookedBy.Remove(roundPrefix(tableID, round) + b.Guest.String())
 		return false
 	})
+	openRounds.Remove(ck)
+	settledRounds.Set(ck, nil)
 	occupancy.Remove(ck)
 	chain.Emit("RoundClosed",
 		"table", strconv.Itoa(tableID),
@@ -429,8 +445,17 @@ func GetTable(id int) (Table, bool) {
 // BookingRound is the round a booking belongs to, for clients and demos.
 func BookingRound(id int) int64 { return mustBooking(id).Round }
 
+// BookingStatus reports the same outcome as the round page for one receipt.
+func BookingStatus(id int) string {
+	b := mustBooking(id)
+	return roundResultFor(b.Table, b.Round).bookingStatus(id, b)
+}
+
 // TableDeposit is the exact ugnot a Book call must send for this table.
 func TableDeposit(id int) int64 { return mustTable(id).Deposit }
+
+// TableWindow is the block length used to compute the displayed next round.
+func TableWindow(id int) int64 { return mustTable(id).Window }
 
 // GetBooking returns one booking. The bool is false for an unknown id.
 func GetBooking(id int) (Booking, bool) {
@@ -462,6 +487,21 @@ func RoundBookings(tableID int, round int64) []int {
 
 // Cancelled reports whether CloseTable cancelled this round and refunded its
 // bookings.
+// UnsettledRounds lists booked rounds until settlement or refund.
+func UnsettledRounds(tableID int) []int64 {
+	out := []int64{}
+	openRounds.Iterate(pad(int64(tableID))+"/", pad(int64(tableID))+"/~", func(key string, _ any) bool {
+		out = append(out, parseInt(strings.Split(key, "/")[1]))
+		return false
+	})
+	return out
+}
+
+func parseInt(s string) int64 {
+	n, _ := strconv.ParseInt(s, 10, 64)
+	return n
+}
+
 func Cancelled(tableID int, round int64) bool {
 	_, ok := cancelled.Get(roundKey(tableID, round)).(bool)
 	return ok

@@ -30,7 +30,7 @@ check-in. For example, with `w = 500`, check-in for round 2 works from block
 | Call | Who | What |
 |---|---|---|
 | `OpenTable(name, seats, deposit, window)` | Host | Open a table with 1–50 seats and 1–1,000,000 blocks per round. Each host can have eight open tables. |
-| `Book(tableID)` | Guest | Send the exact deposit in ugnot and reserve one seat in the next round. |
+| `Book(tableID, expectedRound)` | Guest | Send the exact deposit in ugnot and reserve one seat in the next round. |
 | `CheckIn(bookingID)` | The booking’s guest | Mark attendance during the booked round. |
 | `CloseRound(tableID, round)` | Anyone | Settle after the deadline. Guests who checked in get their deposits back and share the no-show deposits. If nobody checked in, the host receives the pot. |
 | `CloseTable(tableID)` | The host | Stop bookings and refund the upcoming round. The running round keeps its check-in window. |
@@ -103,17 +103,19 @@ deployer use `gno.land/r/<their-address>/...`. To use a different funded
 signer, change only `module` in the manifest and rebuild `stoolctl`. The
 realm derives its address and links from its loaded path.
 
-The realm is live on Onyx (deployment tx
+The fixed realm is live on Onyx (deployment tx
 `7kFRa3D8f/N/bdS8r4AwRmgFfA/woaPX2Cx1+AFZVv8=`, height 1,638,338).
 Right after the broadcast the package was `inert` ("waiting for a package
 approver to enable it"); Onyx package review then enabled it.
 
-- **Board:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool
-- **Demo table:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:t/1
-- **Round 81926:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:round/1/81926
-- **Receipts:** [host](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:b/1), [guest](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool:b/2)
+- **Board:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2
+- **Demo table:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:t/1
+- **Round 81926:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:round/1/81926
+- **Receipts:** [host](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:b/1), [guest](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2:b/2)
 
-Demo video: https://github.com/wray-lee/stool-gno/releases/tag/v0.1.0
+Demo video: https://github.com/wray-lee/stool-gno/releases/tag/v0.2.0
+
+The original v0.1.0 realm remains live at https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool (v1).
 
 ## How judges can try it
 
