@@ -10,7 +10,7 @@ The core design choice is that every (table, round) keeps its coins at its own d
 
 The native Gnoweb UI provides a board, table seat map, booking commands, receipts, settlement, and direct links to each round's escrow. Native Gnoweb status is refresh-based; the auto-updating live view is in `stoolctl`. A small Go CLI, `stoolctl`, supports the same flow with `gnokey`. The replayable local demo tests duplicate booking rejection, check-in timing, next-round isolation, actual escrow balances, settlement payouts, and zero balance after settlement.
 
-![Stool Tavern flow](https://blog.wray7.top/stool-gno/media/stool-flow.gif)
+![Stool Tavern flow](https://raw.githubusercontent.com/wray-lee/stool-gno/gh-pages/media/stool-flow.gif)
 
 ## Tech stack
 
@@ -40,10 +40,10 @@ The native Gnoweb UI provides a board, table seat map, booking commands, receipt
 
 | View | Image |
 |---|---|
-| Live Board | ![Live Board](https://blog.wray7.top/stool-gno/media/01-live-board.png) |
-| Seat map and derived escrow | ![Seat map and escrow](https://blog.wray7.top/stool-gno/media/02-seat-map-escrow.png) |
-| Settled Round 82033 | ![Settled Round 82033](https://blog.wray7.top/stool-gno/media/03-settled-round.png) |
-| `stoolctl` live countdown and escrow audit | ![stoolctl live](https://blog.wray7.top/stool-gno/media/04-stoolctl-live.png) |
+| Live Board | ![Live Board](https://raw.githubusercontent.com/wray-lee/stool-gno/gh-pages/media/01-live-board.png) |
+| Seat map and derived escrow | ![Seat map and escrow](https://raw.githubusercontent.com/wray-lee/stool-gno/gh-pages/media/02-seat-map-escrow.png) |
+| Settled Round 82033 | ![Settled Round 82033](https://raw.githubusercontent.com/wray-lee/stool-gno/gh-pages/media/03-settled-round.png) |
+| `stoolctl` live countdown and escrow audit | ![stoolctl live](https://raw.githubusercontent.com/wray-lee/stool-gno/gh-pages/media/04-stoolctl-live.png) |
 
 ## Demo evidence
 
