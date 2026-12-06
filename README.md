@@ -132,7 +132,7 @@ The native Reserve command was checked with the pinned gnokey using
 - **Settled Round 82033:** https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:round/1/82033
 - **Receipts:** [Booking #1 (host, won 4 GNOT)](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:b/1), [Booking #2 (guest, forfeited)](https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool3:b/2)
 - **Demo page:** https://blog.wray7.top/stool-gno/
-- **Demo video:** [stool-demo-v3.mp4](https://blog.wray7.top/stool-gno/stool-demo-v3.mp4) — 1080p narrated v0.3.0 cut: live run on table 5, round 82552, one check-in and one no-show
+- **Demo video:** [YouTube](https://youtu.be/e7ZZS3zcIS4) · [stool-demo-v3.mp4](https://blog.wray7.top/stool-gno/stool-demo-v3.mp4) — 1080p narrated v0.3.0 cut: live run on table 5, round 82552, one check-in and one no-show
 - **Latest release (v0.3.0):** https://github.com/wray-lee/stool-gno/releases/tag/v0.3.0
 
 Table #4 (Early Bird Tasting, 2 seats, 0 GNOT, 20-block window) was opened

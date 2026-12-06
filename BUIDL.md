@@ -31,7 +31,8 @@ The native Gnoweb UI provides a board, table seat map, booking commands, receipt
 - GitHub: https://github.com/wray-lee/stool-gno
 - Release v0.3.0: https://github.com/wray-lee/stool-gno/releases/tag/v0.3.0
 - Demo page: https://blog.wray7.top/stool-gno/
-- Demo video (1080p narrated v0.3.0 cut, live run on table 5 round 82552): https://blog.wray7.top/stool-gno/stool-demo-v3.mp4
+- Demo video (YouTube, 2:56, narrated v0.3.0 cut, live run on table 5 round 82552): https://youtu.be/e7ZZS3zcIS4
+- Same video as a direct MP4: https://blog.wray7.top/stool-gno/stool-demo-v3.mp4
 - v2 realm: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool2
 - v1 realm: https://onyx.testnets.gno.land/r/g1q85yhlphu3u04c9yurg6np6h3567wkxrcra5nt/stool
 
